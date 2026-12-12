@@ -285,17 +285,15 @@ entity "notification_attempts" as notification_attempts {
 }
 
 entity "audit_logs" as audit_logs {
-    * audit_id : UUID <<PK>>
+    * id : INTEGER <<PK>>
     --
     ledger_entry_id : UUID <<FK, UQ>>
-    * actor_type : VARCHAR(20)
-    actor_id : UUID
+    * actor_id : VARCHAR(100)
     * action : VARCHAR(100)
-    * entity_type : VARCHAR(100)
-    * entity_id : UUID
-    * reason : TEXT
-    old_values : TEXT
-    new_values : TEXT
+    * entity : VARCHAR(100)
+    * entity_id : VARCHAR(100)
+    reason : TEXT
+    metadata : JSON
     * created_at : TIMESTAMP
 }
 
@@ -420,9 +418,12 @@ note bottom of payments
 end note
 
 note bottom of audit_logs
-  Financial audit: ledger_entry_id populated.
+  Append-only (ORM guard + database trigger).
+  Financial audit: ledger_entry_id populated, one record per entry.
   Admin audit: ledger_entry_id is NULL.
-  actor_type identifies system or human actor.
+  actor_id is free text: a user id, an admin name or "System".
+  entity / entity_id are text because they point at many tables.
+  Old and new values go inside metadata.
 end note
 
 @enduml

@@ -377,5 +377,6 @@ class LedgerService:
             reason=description,
             metadata={"wallet_id": str(wallet_id), "balance_type": balance_type, "amount": str(amount)},
             commit=False,
+            ledger_entry_id=entry.entry_id,  # NFR-5: the link the coverage check relies on
         )
         return entry
