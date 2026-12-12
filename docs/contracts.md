@@ -499,3 +499,19 @@ Filters of `GET /api/audit-logs` (all optional, combined with AND): `entity`, `e
 
 Differences from the first ER draft (decided in stage 6): `id` is an integer, `actor_id`, `entity` and `entity_id` are text, `reason` may be empty for system records, and old/new values live in `metadata` (JSON). The ER diagram was updated to match.
 
+
+## Concurrency rules (Person 1, hard case #4, NFR-1)
+
+Every operation that can spend or move money takes a PostgreSQL row lock first (`SELECT ... FOR UPDATE`) and keeps it until its own transaction ends. Two requests that touch the same row are therefore checked one after the other, never at the same time.
+
+| Operation | Row locked | What the second request sees |
+|---|---|---|
+| `LedgerService.hold()` | the wallet | the balance after the first hold; `InsufficientFundsError` if it no longer covers the amount |
+| `release()` / `charge()` | the hold | the new status; same target = no-op, other target = `InvalidHoldStateError` |
+| `refund()` / approve a refund request | the hold | the refunds already written; `RefundError` if the total would exceed the charge |
+| `RefundRequestService.request()` | the hold (`charged_hold(lock=True)`) | the pending requests already saved; `RefundError` if refunded + pending + new > charged |
+| approve / reject a refund request | the request | the new status; repeating the same decision is a no-op |
+
+Payment Processing (Person 2) must call `hold()` before calling the biller, and must treat `InsufficientFundsError` as the Rejected transition. It must not check the balance itself, because a check without the lock has the race this stage removes.
+
+Lock order is always wallet, then hold, so no two operations wait for each other (no deadlock). Balances stay derived from the ledger; there is no balance column to lock or overwrite.
