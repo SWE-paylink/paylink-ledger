@@ -4,7 +4,8 @@ import pika
 from pika.exceptions import AMQPError
 
 logger = logging.getLogger(__name__)
-
+BROKER_ERRORS = (AMQPError, OSError)
+PERSISTENT_MESSAGE = 2  # RabbitMQ delivery mode: keep the message on disk
 
 class RabbitMQBroker:
     """Connects the Broker interface to a real RabbitMQ server."""
@@ -36,9 +37,9 @@ class RabbitMQBroker:
                 exchange="",
                 routing_key=queue,
                 body=body.encode("utf-8"),
-                properties=pika.BasicProperties(delivery_mode=2),
+                properties=pika.BasicProperties(delivery_mode=PERSISTENT_MESSAGE),
             )
-        except (AMQPError, OSError) as error:
+        except BROKER_ERRORS as error:
             self._reset()
             raise ConnectionError(f"RabbitMQ publish failed: {error}") from error
 
@@ -57,13 +58,13 @@ class RabbitMQBroker:
             channel.queue_declare(queue=queue, durable=True)
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue=queue, on_message_callback=on_message)
-        except (AMQPError, OSError) as error:
+        except BROKER_ERRORS as error:
             self._reset()
             raise ConnectionError(f"RabbitMQ subscribe failed: {error}") from error
 
     def run_forever(self):
         try:
             self._get_channel().start_consuming()
-        except (AMQPError, OSError) as error:
+        except BROKER_ERRORS as error:
             self._reset()
             raise ConnectionError(f"RabbitMQ connection lost: {error}") from error
