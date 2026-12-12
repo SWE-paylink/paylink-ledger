@@ -40,7 +40,7 @@ class RefundRequestService:
     ) -> RefundRequest:
         amount = to_money(amount)
         try:
-            hold = self.ledger.charged_hold(payment_id)  # 404 / only CHARGED payments
+            hold = self.ledger.charged_hold(payment_id, lock=True)  # 404 / only CHARGED; serialises requests
             already = self.ledger.refunded_total(payment_id)
             pending = self._pending_total(payment_id)
             if already + pending + amount > hold.amount:

@@ -297,9 +297,17 @@ class LedgerService:
             f"Refund for payment {payment_id}: {reason}", actor_id, payment_id=payment_id,
         )
 
-    def charged_hold(self, payment_id: uuid.UUID) -> Hold:
-        """The CHARGED hold of a payment (read-only check used when a refund is requested)."""
-        hold = self.session.scalar(select(Hold).where(Hold.payment_id == payment_id))
+    def charged_hold(self, payment_id: uuid.UUID, lock: bool = False) -> Hold:
+        """The CHARGED hold of a payment, used when a refund is requested.
+
+        With lock=True the hold row is locked (SELECT ... FOR UPDATE) until the caller's
+        transaction ends, so two simultaneous refund requests are checked one after the other
+        and their total can never exceed the charge (hard case #4 family).
+        """
+        if lock:
+            hold = self._lock_hold(Hold.payment_id == payment_id, str(payment_id))
+        else:
+            hold = self.session.scalar(select(Hold).where(Hold.payment_id == payment_id))
         if hold is None:
             raise HoldNotFoundError(str(payment_id))
         if hold.status != HOLD_CHARGED:
