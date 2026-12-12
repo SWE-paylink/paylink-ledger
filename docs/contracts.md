@@ -479,3 +479,23 @@ For Person 2 (Payment Processing), in `app.catalog.service.CatalogService`:
 - `validate_amount(service_id, amount)` raises `AmountOutOfRangeError` when the amount is outside the service min/max.
 - `payments.service_id` should be a foreign key to `biller_services.service_id` (the table now exists).
 
+## Audit log (Person 1, FR-20 and FR-25)
+
+Every money movement and every admin action writes one `audit_logs` row in the same transaction as the change. Records are append-only: the ORM and a PostgreSQL trigger refuse UPDATE and DELETE.
+
+`AuditService.log(actor_id, action, entity, entity_id, reason=None, metadata=None, commit=True, ledger_entry_id=None)`
+- A financial record sets `ledger_entry_id` (unique: one audit record per ledger entry). `LedgerService` does this for every entry. Modules that post ledger entries must go through `LedgerService`.
+- An admin or system record leaves `ledger_entry_id` empty. Use `"System"` as `actor_id` for automatic movements.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | /api/audit-logs | `{items, total, limit, offset}`, newest first |
+| GET | /api/audit-logs/{id} | one record, 404 if unknown |
+| GET | /api/audit-logs/ledger-coverage | `{total_entries, audited_entries, percentage, missing_entry_ids}` (NFR-5, must be 100.00) |
+
+Filters of `GET /api/audit-logs` (all optional, combined with AND): `entity`, `entity_id`, `actor_id`, `action`, `payment_id`, `ledger_entry_id`, `date_from`, `date_to`, `limit` (1-200, default 50), `offset`.
+- `payment_id` follows the ledger link, so one call returns the whole money history of a payment (hold, charge, refund). Person 2 can use it for FR-20 (full history of a payment).
+- 422 for a bad `limit`, `offset`, id or when `date_from` is after `date_to`.
+
+Differences from the first ER draft (decided in stage 6): `id` is an integer, `actor_id`, `entity` and `entity_id` are text, `reason` may be empty for system records, and old/new values live in `metadata` (JSON). The ER diagram was updated to match.
+

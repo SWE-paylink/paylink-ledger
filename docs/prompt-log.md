@@ -944,3 +944,22 @@ AI added the app/catalog package (3 models, CatalogService, 9 endpoints), 25 tes
 
 (fill in after running pytest, ruff and docker compose on your machine, and trying the endpoints in Swagger)
 
+### 5. Audit log: link to the ledger, search, coverage check (Phase 2)
+
+2026-12-12 · Claude (model not recorded)
+
+**Prompt**
+
+> Context: PayLink Phase 2, Person 1 scope, stage 6. AuditService exists and every module already writes to it. Stage 1 noticed that audit_logs has no link to ledger_entries and differs from the ER diagram. NFR-5 requires an automated check that every ledger entry has an audit record.
+> Task: decide whether to change the table or the diagram, then build the support search (FR-20), the coverage check (NFR-5) and the proof that every money movement and admin action is audited (FR-25).
+> Constraints: TDD (failing tests first); existing audit rows must keep working; audit records must not be editable; no changes to other people's modules; Decimal and UUID conventions as before.
+> Output: tests, service, endpoints, Alembic migration, updated ER diagram and contracts.
+
+**AI response**
+
+AI read the ER diagram, NFR-5 and the ledger code and chose to change BOTH: the table gets a nullable unique ledger_entry_id foreign key (so the NFR-5 check is a simple database query and cannot be broken by a typo in entity_id), and the diagram is updated for the other differences (integer id, text entity ids, metadata instead of old/new values). It also made the log append-only, added GET /api/audit-logs with filters and pagination, GET /api/audit-logs/{id} and GET /api/audit-logs/ledger-coverage, and a test that walks through every audited flow of Person 1. The migration links the old rows and was tested on a real PostgreSQL.
+
+**Verdict**
+
+(fill in after running pytest, ruff and docker compose on your machine, and trying the three endpoints in Swagger)
+
