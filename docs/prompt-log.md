@@ -962,3 +962,22 @@ AI read the ER diagram, NFR-5 and the ledger code and chose to change BOTH: the 
 **Verdict**
 
 Accepted with review. I ran pytest (142 passed), ruff and docker compose from a clean volume. In Swagger I registered an account, topped up its wallet, and checked that GET /api/audit-logs/ledger-coverage returns 100.00 and that GET /api/audit-logs?action=ledger.top_up returns the record. Directly in PostgreSQL, an UPDATE on audit_logs is refused by the trigger. Decision: the audit_logs table got a nullable unique ledger_entry_id (needed for the NFR-5 check) and the ER diagram was updated for the other differences (integer id, text entity ids, metadata instead of old/new values). Needs team approval: (1) audit records are append-only, so a wrong record can only be corrected by adding a new one; (2) actor_id is still free text, with "System" for automatic movements.
+
+### 6. Hard case #4: concurrency (Phase 2)
+
+2026-12-12 · Claude (model not recorded)
+
+**Prompt**
+
+> Context: PayLink Phase 2, Person 1 scope, stage 7. LedgerService.hold() already locks the wallet row and three basic concurrency tests exist from stage 3. Brief 2.7 hard case 4: two payments from the same wallet arrive at the same moment and the balance covers only one; one succeeds, the other is Rejected, the balance never goes negative.
+> Task: prove hard case 4 and find any other place where two simultaneous requests can spend or over-refund the same money.
+> Constraints: TDD (failing tests first); real PostgreSQL, one session per thread, threads released together by a barrier; after every scenario check no negative balance, no double charge and 100% audit coverage (NFR-1, NFR-5); fix only what a failing test shows; no changes to other people's modules.
+> Output: tests, the smallest fix, a concurrency section in docs/contracts.md.
+
+**AI response**
+
+AI added 8 tests in tests/test_hard_case_4_concurrency.py: two payments of 80.00 on a balance of 100.00 (15 rounds), many wallets in parallel, top-ups and holds mixed, release against charge, simultaneous full refunds, simultaneous refund requests, simultaneous approvals, and a shared invariant check. One test failed on the first run: 5 refund requests of 30.00 were all accepted for a payment charged 60.00, because RefundRequestService.request() read the refunded and pending totals without a lock. Fix: charged_hold(payment_id, lock=True) locks the hold row, and request() uses it. The other 7 tests passed without any code change, which confirms that the stage 3 design (wallet lock in hold, hold lock in release, charge and refund) already covers hard case 4.
+
+**Verdict**
+
+(fill in after running pytest with TEST_DATABASE_URL, ruff and docker compose on your machine) Check done by the AI in its own environment: pytest passed 5 times in a row on PostgreSQL 16 (153 tests), and when the wallet lock was removed from hold() on purpose, 3 concurrency tests failed, so the tests really detect the bug. Note for the report: the refund request race was found by the new test, not by reading the code.
