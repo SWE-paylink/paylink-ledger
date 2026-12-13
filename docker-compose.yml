@@ -44,6 +44,17 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+      
+  notifications:
+    build:
+      context: .
+      dockerfile: Dockerfile.notifications
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink_dev}@rabbitmq:5672/
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:
