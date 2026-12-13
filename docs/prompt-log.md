@@ -886,3 +886,97 @@ AI added the tables customers, accounts, agents and wallets, a service layer, th
 **Verdict**
 
 Accepted with qualification. I ran pytest, ruff and docker compose on my machine and registered an account through the API. I checked the audit_logs table myself: the register action was recorded. Three decisions need team approval: (1) accounts.policy_id has no foreign key until Person 3 creates payment_limit_policies; (2) AuditService.log got a commit=False option so the audit record and the business change are saved in one transaction; (3) the phone number format is an assumption (10–15 digits, optional +). Noticed for the next stage: audit_logs uses an integer id and has no link to ledger_entries, which differs from the ER diagram.
+
+### 2. Ledger, top-up and holds (Phase 2)
+
+2026-12-09 · Claude (model not recorded)
+
+**Prompt**
+
+> Context: PayLink Phase 2, Person 1 scope, stage 3 (Ledger and Holds). Accounts, wallets and AuditService already exist; wallets have no balance column.
+> Task: implement top-up (card simulated, cash via agent), balance, history, hold, release, charge and refund following docs/contracts.md and the ER diagram.
+> Constraints: Python + FastAPI + PostgreSQL; balances are SUM of append-only ledger entries; two simultaneous holds must never overspend (hard case #4); every ledger entry audited in the same transaction; no real card data.
+> Output: code, Alembic migration, tests including a concurrency test on a real PostgreSQL.
+
+**AI response**
+
+AI added the tables top_ups, ledger_entries and holds, a LedgerService, three endpoints (top-up, balance, history), a migration with a database trigger that blocks UPDATE and DELETE on ledger entries, and tests. Holds lock the wallet row with SELECT ... FOR UPDATE. It ran the concurrency tests with 10 parallel threads on a real PostgreSQL and added a PostgreSQL service to the CI job.
+
+**Verdict**
+
+Verified locally: pytest and ruff pass, and docker compose runs the migration. In Swagger, three card top-ups (250.50, 255.50, 350.50) gave a balance of 856.50, which matches the sum of the ledger entries. A declined card (tok_declined) returns 402 and leaves the balance unchanged. The concurrency tests pass on a real PostgreSQL. Reviewed and merged. Design decisions approved: (1) holds.wallet_id is an extra column not in the ER diagram; (2) payment_id has no foreign key until the payments table exists; (3) one audit record per ledger entry; (4) repeating release or charge on a hold already in that state is a no-op; (5) commission entries are not part of this stage.
+
+### 3. Refund requests: customer asks, support approves (Phase 2)
+Accepted with review. I ran pytest, ruff and docker compose, and tried the four endpoints in Swagger: approve twice did not refund twice, reject did not move money. The AI changed LedgerService.refund, so I re-ran the old ledger tests to check nothing broke. Known limit: requested_by and decided_by are free text because there is no authentication yet.
+
+2026-12-10 · Claude (model not recorded)
+
+**Prompt**
+
+> Context: PayLink Phase 2, Person 1 scope, stage 4. LedgerService already has top-up, hold, release, charge and a service-level refund(). FR-27: a customer can request a refund of a completed payment and support approves it.
+> Task: add a refund request workflow (request, approve, reject, list) on top of the existing ledger.
+> Constraints: TDD (failing tests first); money moves only on approval; approving twice must not refund twice; total of refunds plus pending requests must never exceed the charged amount; the ledger entry and the status change are saved in one transaction; every step audited; Decimal only.
+> Output: tests, service, endpoints, Alembic migration.
+
+**AI response**
+
+AI added a refund_requests table and migration, a RefundRequestService (request, approve, reject, list), four endpoints under /api, and 14 tests. It split LedgerService.refund into a no-commit core (refund_in_transaction) so approval can write the REFUND entry and flip the request status in one transaction.
+
+**Verdict**
+
+Accepted with review. I ran pytest (119 passed), ruff and docker compose, and tried the catalog endpoints in Swagger: the three seeded billers are listed, a disabled biller disappears from the customer list, and admin actions appear in audit_logs. Decisions needing team approval: (1) PUT on a biller can re-enable it through the optional status field; (2) field types are TEXT, NUMBER, PHONE; (3) service limits must stay inside 5 - 10,000 EGP, read from configuration; (4) the TopUpNet seed limit of 1,000 EGP is an assumption; (5) no endpoint adds a field to an existing service; (6) admin endpoints have no authentication, actor_id is free text.
+### 4. Biller Catalog (Phase 2)
+
+2026-12-12 · Claude (model not recorded)
+
+**Prompt**
+
+> Context: PayLink Phase 2, Person 1 scope, stage 5. Accounts, ledger, refunds and AuditService exist. docs/contracts.md and the ER diagram already define billers, biller_services, service_input_fields and the endpoints.
+> Task: build the Biller Catalog: admin add/edit/disable billers and services (FR-6), customers list billers, services and input fields (FR-7).
+> Constraints: TDD (failing tests first); follow the contract paths and ER columns; Decimal limits inside the 5 - 10,000 EGP system range read from configuration; disable instead of delete; every admin action audited in the same transaction; no changes to other modules.
+> Output: tests, models, service, router, Alembic migration, seed for ElectroCo/AquaCo/TopUpNet.
+
+**AI response**
+
+AI added the app/catalog package (3 models, CatalogService, 9 endpoints), 25 tests written first, a schema migration and a separate seed migration. It also added get_active_service and validate_amount for Payment Processing.
+
+**Verdict**
+
+(fill in after running pytest, ruff and docker compose on your machine, and trying the endpoints in Swagger)
+
+### 5. Audit log: link to the ledger, search, coverage check (Phase 2)
+
+2026-12-12 · Claude (model not recorded)
+
+**Prompt**
+
+> Context: PayLink Phase 2, Person 1 scope, stage 6. AuditService exists and every module already writes to it. Stage 1 noticed that audit_logs has no link to ledger_entries and differs from the ER diagram. NFR-5 requires an automated check that every ledger entry has an audit record.
+> Task: decide whether to change the table or the diagram, then build the support search (FR-20), the coverage check (NFR-5) and the proof that every money movement and admin action is audited (FR-25).
+> Constraints: TDD (failing tests first); existing audit rows must keep working; audit records must not be editable; no changes to other people's modules; Decimal and UUID conventions as before.
+> Output: tests, service, endpoints, Alembic migration, updated ER diagram and contracts.
+
+**AI response**
+
+AI read the ER diagram, NFR-5 and the ledger code and chose to change BOTH: the table gets a nullable unique ledger_entry_id foreign key (so the NFR-5 check is a simple database query and cannot be broken by a typo in entity_id), and the diagram is updated for the other differences (integer id, text entity ids, metadata instead of old/new values). It also made the log append-only, added GET /api/audit-logs with filters and pagination, GET /api/audit-logs/{id} and GET /api/audit-logs/ledger-coverage, and a test that walks through every audited flow of Person 1. The migration links the old rows and was tested on a real PostgreSQL.
+
+**Verdict**
+
+Accepted with review. I ran pytest (142 passed), ruff and docker compose from a clean volume. In Swagger I registered an account, topped up its wallet, and checked that GET /api/audit-logs/ledger-coverage returns 100.00 and that GET /api/audit-logs?action=ledger.top_up returns the record. Directly in PostgreSQL, an UPDATE on audit_logs is refused by the trigger. Decision: the audit_logs table got a nullable unique ledger_entry_id (needed for the NFR-5 check) and the ER diagram was updated for the other differences (integer id, text entity ids, metadata instead of old/new values). Needs team approval: (1) audit records are append-only, so a wrong record can only be corrected by adding a new one; (2) actor_id is still free text, with "System" for automatic movements.
+
+Accepted with review. I ran pytest on a real PostgreSQL 16 in a separate Docker container (port 55432). Before the fix: 1 failed, 152 passed; the failing test was test_simultaneous_refund_requests_never_exceed_the_charge, where 3 refund requests of 30.00 were accepted for a payment charged 60.00 (pending total 90.00). After the lock was added to RefundRequestService.request(): 153 passed, and ruff passed. The three commits (failing test, fix, docs) show the TDD order. The AI also removed the wallet lock from hold() on purpose in its own check, and 3 concurrency tests failed, so the tests really detect the bug. I did not change the AI's design: the wallet lock in hold() from stage 3 was already correct, and the only real bug was the missing lock on refund requests. Lesson for the report: the bug was found by a test that ran the operation in parallel, not by reading the code. Limit: the tests use threads against one PostgreSQL; they do not prove behaviour with several application servers, but the locks are in the database, so the rule still holds there.
+2026-12-12 · Claude (model not recorded)
+
+**Prompt**
+
+> Context: PayLink Phase 2, Person 1 scope, stage 7. LedgerService.hold() already locks the wallet row and three basic concurrency tests exist from stage 3. Brief 2.7 hard case 4: two payments from the same wallet arrive at the same moment and the balance covers only one; one succeeds, the other is Rejected, the balance never goes negative.
+> Task: prove hard case 4 and find any other place where two simultaneous requests can spend or over-refund the same money.
+> Constraints: TDD (failing tests first); real PostgreSQL, one session per thread, threads released together by a barrier; after every scenario check no negative balance, no double charge and 100% audit coverage (NFR-1, NFR-5); fix only what a failing test shows; no changes to other people's modules.
+> Output: tests, the smallest fix, a concurrency section in docs/contracts.md.
+
+**AI response**
+
+AI added 8 tests in tests/test_hard_case_4_concurrency.py: two payments of 80.00 on a balance of 100.00 (15 rounds), many wallets in parallel, top-ups and holds mixed, release against charge, simultaneous full refunds, simultaneous refund requests, simultaneous approvals, and a shared invariant check. One test failed on the first run: 5 refund requests of 30.00 were all accepted for a payment charged 60.00, because RefundRequestService.request() read the refunded and pending totals without a lock. Fix: charged_hold(payment_id, lock=True) locks the hold row, and request() uses it. The other 7 tests passed without any code change, which confirms that the stage 3 design (wallet lock in hold, hold lock in release, charge and refund) already covers hard case 4.
+
+**Verdict**
+
+(fill in after running pytest with TEST_DATABASE_URL, ruff and docker compose on your machine) Check done by the AI in its own environment: pytest passed 5 times in a row on PostgreSQL 16 (153 tests), and when the wallet lock was removed from hold() on purpose, 3 concurrency tests failed, so the tests really detect the bug. Note for the report: the refund request race was found by the new test, not by reading the code.

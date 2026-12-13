@@ -6,6 +6,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.accounts import models  # noqa: F401  (registers the tables)
 from app.audit import models as audit_models  # noqa: F401
+from app.catalog import models as catalog_models  # noqa: F401
+from app.ledger import models as ledger_models  # noqa: F401
 from app.database import Base
 from app.deps import get_db
 from app.main import app
@@ -29,3 +31,20 @@ def client(session):
     app.dependency_overrides[get_db] = lambda: session
     yield TestClient(app)
     app.dependency_overrides.clear()
+
+
+# --- real PostgreSQL (only when TEST_DATABASE_URL is set; used for concurrency tests) -----------
+import os  # noqa: E402
+
+
+@pytest.fixture
+def pg_session_factory():
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL not set: needs a real PostgreSQL")
+    engine = create_engine(url, pool_size=20)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    yield sessionmaker(bind=engine, autoflush=False)
+    Base.metadata.drop_all(engine)
+    engine.dispose()
