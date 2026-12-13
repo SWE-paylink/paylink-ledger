@@ -10,7 +10,7 @@ from app.database import Base
 from app.deps import get_db
 from app.main import app
 
-
+from app.fees import models as fees_models  # noqa: F401
 @pytest.fixture
 def session():
     engine = create_engine(

@@ -1,0 +1,55 @@
+diff --git a/requirements-dev.txt b/requirements-dev.txt
+--- a/requirements-dev.txt
++++ b/requirements-dev.txt
+@@ -1,5 +1,6 @@
+ -r requirements.txt
++-r mock_billers/requirements.txt
+ pytest==8.3.4
+ httpx==0.28.1
+ ruff==0.8.4
+ pytest-cov==7.1.0
+
+diff --git a/app/main.py b/app/main.py
+--- a/app/main.py
++++ b/app/main.py
+@@ -3,12 +3,14 @@
+ from app.accounts.router import router as accounts_router
+ from app.audit.router import router as audit_router
+ from app.catalog.router import router as catalog_router
++from app.fees.router import router as fees_router
+ from app.ledger.refund_router import router as refund_router
+ from app.ledger.router import router as ledger_router
+ 
+ app = FastAPI(title="PayLink")
+ app.include_router(accounts_router)
+ app.include_router(catalog_router)
+ app.include_router(audit_router)
++app.include_router(fees_router)
+ app.include_router(ledger_router)
+ app.include_router(refund_router)
+ 
+diff --git a/alembic/env.py b/alembic/env.py
+--- a/alembic/env.py
++++ b/alembic/env.py
+@@ -7,6 +7,7 @@
+ from app.database import Base
+ from app.accounts import models as accounts_models  # noqa: F401
+ from app.audit import models  # noqa: F401
+ from app.catalog import models as catalog_models  # noqa: F401
+ from app.ledger import models as ledger_models  # noqa: F401
++from app.fees import models as fees_models  # noqa: F401
+ 
+ config = context.config
+ 
+diff --git a/tests/conftest.py b/tests/conftest.py
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -7,7 +7,8 @@
+ from app.accounts import models  # noqa: F401  (registers the tables)
+ from app.audit import models as audit_models  # noqa: F401
+ from app.catalog import models as catalog_models  # noqa: F401
+ from app.ledger import models as ledger_models  # noqa: F401
++from app.fees import models as fees_models  # noqa: F401
+ from app.database import Base
+ from app.deps import get_db
+ from app.main import app
