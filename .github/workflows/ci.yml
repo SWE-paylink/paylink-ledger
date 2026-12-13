@@ -7,6 +7,22 @@ on:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    services:
+      postgres:  # real PostgreSQL for the concurrency tests (row locks do not exist in SQLite)
+        image: postgres:16
+        env:
+          POSTGRES_USER: paylink
+          POSTGRES_PASSWORD: paylink_dev
+          POSTGRES_DB: paylink_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paylink"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@localhost:5432/paylink_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,8 +34,13 @@ jobs:
         run: pip install -r requirements-dev.txt
       - name: Lint
         run: ruff check .
-      - name: Test
-        run: pytest
+      - name: Test with coverage
+        run: pytest --cov=app --cov-report=term-missing --cov-report=xml
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.xml
 
   docker:
     runs-on: ubuntu-latest
@@ -30,11 +51,44 @@ jobs:
         run: docker compose up -d --build --wait
       - name: Health check
         run: curl --fail http://localhost:8000/health
+      - name: Payment event reaches the notification worker through RabbitMQ
+        run: |
+          docker compose exec -T app python -m app.events.demo
+          for i in $(seq 1 30); do
+            logs=$(docker compose logs notifications)
+            if grep -qF "SMS to c-demo: Your payment of 352.50 EGP was completed." <<< "$logs" \
+              && grep -qF "PUSH to c-demo: Your payment of 352.50 EGP was completed." <<< "$logs"; then
+              echo "SMS and push messages were sent"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "The notification worker did not send the messages in time"
+          docker compose logs notifications
+          exit 1
       - name: Smoke test accounts API on PostgreSQL
         run: |
           curl --fail -X POST http://localhost:8000/api/accounts/register \
             -H "Content-Type: application/json" \
             -d '{"name":"CI User","phone_number":"+201000000001"}'
+      - name: Smoke test top-up and balance on PostgreSQL
+        run: |
+          WALLET=$(curl --fail -s -X POST http://localhost:8000/api/accounts/register \
+            -H "Content-Type: application/json" \
+            -d '{"name":"Ledger CI","phone_number":"+201000000002"}' | jq -r .wallet_id)
+          curl --fail -X POST http://localhost:8000/api/wallets/$WALLET/top-up \
+            -H "Content-Type: application/json" \
+            -d '{"amount":"250.50","method":"CARD","card_token":"tok_visa"}'
+          curl --fail -s http://localhost:8000/api/wallets/$WALLET/balance | jq -e '.available == "250.50"'
+      - name: Smoke test audit log coverage on PostgreSQL
+        run: |
+          curl --fail -s http://localhost:8000/api/audit-logs/ledger-coverage | jq -e '.percentage == "100.00" and .total_entries >= 1'
+          curl --fail -s "http://localhost:8000/api/audit-logs?action=ledger.top_up" | jq -e '.total >= 1 and .items[0].ledger_entry_id != null'
+      - name: Smoke test biller catalog on PostgreSQL
+        run: |
+          curl --fail -s http://localhost:8000/api/billers | jq -e 'map(.name) | contains(["ElectroCo","AquaCo","TopUpNet"])'
+          BILLER=$(curl --fail -s http://localhost:8000/api/billers | jq -r '.[] | select(.name=="ElectroCo") | .biller_id')
+          curl --fail -s http://localhost:8000/api/billers/$BILLER/services | jq -e '.[0].fields[0].field_name == "meter_number"'
       - name: Stop the stack
         if: always()
         run: docker compose down -v
