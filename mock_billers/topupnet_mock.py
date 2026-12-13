@@ -1,6 +1,6 @@
-"""TopUpNet local REST/JSON mock with delayed callbacks.
-Run: python mock_billers/topupnet_mock.py
-"""
+"""TopUpNet local REST/JSON mock with delayed callbacks."""
+
+import os
 from threading import Thread
 from time import sleep
 from urllib.parse import urlparse
@@ -11,14 +11,29 @@ from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 
-def is_local_callback(url):
-    # Keep this mock from making requests to public/external addresses.
-    parsed = urlparse(url)
-    return parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1")
 
-def send_callback(callback_url, callback_data):
-    # Send the final payment result one second after the initial response.
-    sleep(1)
+def allowed_callback_hosts() -> set[str]:
+    """Allow localhost by default; Docker Compose can add the app service hostname."""
+    hosts = {"127.0.0.1", "localhost", "::1"}
+    configured = os.getenv("MOCK_ALLOWED_CALLBACK_HOSTS", "")
+    hosts.update(host.strip() for host in configured.split(",") if host.strip())
+    return hosts
+
+
+def is_local_callback(url: str) -> bool:
+    """Keep the mock from calling public/external callback addresses."""
+    parsed = urlparse(url)
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname is not None
+        and parsed.hostname in allowed_callback_hosts()
+    )
+
+
+def send_callback(callback_url: str, callback_data: dict) -> None:
+    """Send the final payment result after a short delay for local testing."""
+    delay = float(os.getenv("MOCK_CALLBACK_DELAY_SECONDS", "1"))
+    sleep(max(0, delay))
     try:
         response = requests.post(callback_url, json=callback_data, timeout=5)
         response.raise_for_status()
@@ -26,43 +41,68 @@ def send_callback(callback_url, callback_data):
     except requests.RequestException as exc:
         print(f"Could not send TopUpNet callback: {exc}")
 
+
 @app.post("/inquire")
 def inquire():
     data = request.get_json(silent=True) or {}
-    if request.args.get("fail") == "true" or str(data.get("mock_failure", "")).lower() == "true":
-        return jsonify(status="failure", message="Intentional TopUpNet mock error"), 500
-    return jsonify(status="success", message="TopUpNet inquiry completed",
-                    reference="TOPUPNET-MOCK")
+    if (
+        request.args.get("fail") == "true"
+        or str(data.get("mock_failure", "")).lower() == "true"
+    ):
+        return jsonify(
+            status="failure",
+            message="Intentional TopUpNet mock error",
+        ), 500
+
+    return jsonify(
+        status="success",
+        message="TopUpNet inquiry completed",
+        reference="TOPUPNET-MOCK",
+    )
+
 
 @app.post("/test-callback")
 def test_callback():
-    # Handy local receiver so you can see the callback before Payment Processing is integrated.
+    """Temporary receiver for standalone local demonstrations."""
     print("Callback received:", request.get_json(silent=True))
     return jsonify(received=True)
+
 
 @app.post("/pay")
 def pay():
     data = request.get_json(silent=True) or {}
     scenario = str(data.get("mock_scenario", "success")).lower()
 
-    # This switch simulates a server error before the payment is accepted.
-    if (request.args.get("fail") == "true"
-            or str(data.get("mock_failure", "")).lower() == "true"
-            or scenario == "failure"):
-        return jsonify(status="failure", message="Intentional TopUpNet mock error"), 500
+    should_fail = (
+        request.args.get("fail") == "true"
+        or str(data.get("mock_failure", "")).lower() == "true"
+        or scenario == "failure"
+    )
+    if should_fail:
+        return jsonify(
+            status="failure",
+            message="Intentional TopUpNet mock error",
+        ), 500
 
     callback_url = data.get("callback_url")
     if not callback_url:
-        return jsonify(status="failure", message="callback_url is required"), 400
+        return jsonify(
+            status="failure",
+            message="callback_url is required",
+        ), 400
     if not is_local_callback(callback_url):
-        return jsonify(status="failure",
-                       message="callback_url must point to localhost"), 400
+        return jsonify(
+            status="failure",
+            message="callback_url host is not in the local allow-list",
+        ), 400
 
     transaction_id = f"TOP-{uuid4().hex[:10]}"
     if scenario in ("reject", "rejected"):
-        final_status, final_message = "failed", "Payment rejected by TopUpNet"
+        final_status = "failed"
+        final_message = "Payment rejected by TopUpNet"
     else:
-        final_status, final_message = "success", "TopUpNet payment completed"
+        final_status = "success"
+        final_message = "TopUpNet payment completed"
 
     callback_data = {
         "status": final_status,
@@ -70,11 +110,25 @@ def pay():
         "transaction_id": transaction_id,
         "reference": "TOPUPNET-MOCK",
     }
-    Thread(target=send_callback, args=(callback_url, callback_data), daemon=True).start()
+    Thread(
+        target=send_callback,
+        args=(callback_url, callback_data),
+        daemon=True,
+    ).start()
 
-    # TopUpNet's first response is pending. The final state comes in the callback.
-    return jsonify(status="pending", message="Waiting for callback",
-                   transaction_id=transaction_id, reference="TOPUPNET-MOCK"), 202
+    # The first response is pending; the final state arrives through the callback.
+    return jsonify(
+        status="pending",
+        message="Waiting for callback",
+        transaction_id=transaction_id,
+        reference="TOPUPNET-MOCK",
+    ), 202
+
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5003, debug=False, threaded=True)
+    app.run(
+        host=os.getenv("MOCK_HOST", "127.0.0.1"),
+        port=5003,
+        debug=False,
+        threaded=True,
+    )
