@@ -51,6 +51,21 @@ jobs:
         run: docker compose up -d --build --wait
       - name: Health check
         run: curl --fail http://localhost:8000/health
+      - name: Payment event reaches the notification worker through RabbitMQ
+        run: |
+          docker compose exec -T app python -m app.events.demo
+          for i in $(seq 1 30); do
+            logs=$(docker compose logs notifications)
+            if grep -qF "SMS to c-demo: Your payment of 352.50 EGP was completed." <<< "$logs" \
+              && grep -qF "PUSH to c-demo: Your payment of 352.50 EGP was completed." <<< "$logs"; then
+              echo "SMS and push messages were sent"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "The notification worker did not send the messages in time"
+          docker compose logs notifications
+          exit 1
       - name: Smoke test accounts API on PostgreSQL
         run: |
           curl --fail -X POST http://localhost:8000/api/accounts/register \
