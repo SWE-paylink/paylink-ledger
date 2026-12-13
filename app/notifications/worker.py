@@ -1,14 +1,47 @@
+import logging
+import os
+import time
+
+from app.notifications.consumer import start_notification_consumer
+
+logger = logging.getLogger(__name__)
+
+
 def send_sms(customer_id, text):
-    raise NotImplementedError
+    logger.info("SMS to %s: %s", customer_id, text)
 
 
 def send_push(customer_id, text):
-    raise NotImplementedError
+    logger.info("PUSH to %s: %s", customer_id, text)
 
 
 def build_channels():
-    raise NotImplementedError
+    return {"sms": send_sms, "push": send_push}
 
 
-def run_worker(broker_factory, channels, attempts=10, delay=3, sleep=None):
-    raise NotImplementedError
+def run_worker(broker_factory, channels, attempts=10, delay=3, sleep=time.sleep):
+    for attempt in range(1, attempts + 1):
+        try:
+            broker = broker_factory()
+            start_notification_consumer(broker, channels)
+            broker.run_forever()
+            return
+        except ConnectionError as error:
+            logger.warning(
+                "Broker unavailable (attempt %s of %s): %s", attempt, attempts, error
+            )
+            if attempt == attempts:
+                raise
+            sleep(delay)
+
+
+def main():
+    from app.events.rabbitmq_broker import RabbitMQBroker
+
+    logging.basicConfig(level=logging.INFO)
+    url = os.environ["RABBITMQ_URL"]
+    run_worker(lambda: RabbitMQBroker(url), build_channels())
+
+
+if __name__ == "__main__":
+    main()
