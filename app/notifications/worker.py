@@ -3,7 +3,8 @@ import os
 import time
 
 from app.notifications.consumer import start_notification_consumer
-
+DEFAULT_ATTEMPTS = 10
+DEFAULT_DELAY_SECONDS = 3
 logger = logging.getLogger(__name__)
 
 
@@ -19,7 +20,7 @@ def build_channels():
     return {"sms": send_sms, "push": send_push}
 
 
-def run_worker(broker_factory, channels, attempts=10, delay=3, sleep=time.sleep):
+def run_worker(broker_factory, channels, attempts=DEFAULT_ATTEMPTS, delay=DEFAULT_DELAY_SECONDS, sleep=time.sleep):
     for attempt in range(1, attempts + 1):
         try:
             broker = broker_factory()
