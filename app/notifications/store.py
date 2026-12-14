@@ -1,6 +1,8 @@
 from app.notifications.models import Notification, NotificationAttempt
 from app.notifications.retry import DELIVERED
-
+SENT = "sent"
+FAILED = "failed"
+FAILURE_REASON = "Provider failed after all retries"
 
 def save_notification_results(session, payment_id, message, results):
     for channel, result in results.items():
@@ -11,7 +13,7 @@ def save_notification_results(session, payment_id, message, results):
             message=message,
             status=result.status,
             retry_count=result.attempts - 1,
-            failure_reason=None if delivered else "Provider failed after all retries",
+            failure_reason=None if delivered else "FAILURE_REASON",
         )
         session.add(notification)
         session.flush()
@@ -21,7 +23,7 @@ def save_notification_results(session, payment_id, message, results):
                 NotificationAttempt(
                     notification_id=notification.notification_id,
                     attempt_number=number,
-                    status="sent" if sent else "failed",
+                    status=SENT if sent else FAILED,
                 )
             )
     session.commit()
