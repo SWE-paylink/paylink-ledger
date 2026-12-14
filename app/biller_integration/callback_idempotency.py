@@ -93,7 +93,8 @@ def process_topupnet_callback_once(
         )
 
     try:
-        inserted = session.execute(statement).rowcount == 1
+        inserted_receipt_id= session.execute(statement.returning(table.c.receipt_id)).scalar_one_or_none()
+        inserted = inserted_receipt_id is not None
         if not inserted:
             existing = session.scalar(
                 select(TopUpNetCallbackReceipt)
