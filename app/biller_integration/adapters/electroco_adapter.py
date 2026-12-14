@@ -5,8 +5,8 @@ confirms the ElectroCo mock-server contract. The signer is supplied by the calle
 because the project brief does not specify the signing algorithm or key format.
 """
 
-from typing import Any, Callable
 from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Callable
 
 import requests
 
@@ -32,7 +32,11 @@ class ElectroCoAdapter(BillerAdapter):
             # Convert EGP to piasters for the ElectroCo V2 API.
             payload = dict(data)
             if "amount" in payload:
-                payload["amount_piasters"] = int((Decimal(str(payload.pop("amount"))) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                payload["amount_piasters"] = int(
+                    (Decimal(str(payload.pop("amount"))) * 100).quantize(
+                        Decimal("1"), rounding=ROUND_HALF_UP
+                    )
+                )
 
             signature = self.signer(payload)
             response = self.session.post(
@@ -57,6 +61,7 @@ class ElectroCoAdapter(BillerAdapter):
                 message=str(body.get("message", status or "ElectroCo response")),
                 transaction_id=body.get("transaction_id"),
                 biller_reference=body.get("reference"),
+                paylink_reference=body.get("paylink_reference"),
             )
         except requests.Timeout:
             return BillerResponse(BillerStatus.PENDING, "ElectroCo request timed out")

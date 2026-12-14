@@ -9,7 +9,10 @@ from uuid import uuid4
 import requests
 from flask import Flask, jsonify, request
 
+from mock_billers.settlement import create_settlement_record, settlement_csv_response
+
 app = Flask(__name__)
+SETTLEMENT_RECORDS: list[dict[str, str]] = []
 
 
 def allowed_callback_hosts() -> set[str]:
@@ -40,6 +43,11 @@ def send_callback(callback_url: str, callback_data: dict) -> None:
         print(f"TopUpNet callback sent to {callback_url}")
     except requests.RequestException as exc:
         print(f"Could not send TopUpNet callback: {exc}")
+
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
 
 
 @app.post("/inquire")
@@ -84,6 +92,13 @@ def pay():
             message="Intentional TopUpNet mock error",
         ), 500
 
+    paylink_reference = data.get("paylink_reference")
+    if not paylink_reference:
+        return jsonify(
+            status="failure",
+            message="paylink_reference is required",
+        ), 400
+
     callback_url = data.get("callback_url")
     if not callback_url:
         return jsonify(
@@ -99,16 +114,23 @@ def pay():
     transaction_id = f"TOP-{uuid4().hex[:10]}"
     if scenario in ("reject", "rejected"):
         final_status = "failed"
+        settlement_status = "REJECTED"
         final_message = "Payment rejected by TopUpNet"
     else:
         final_status = "success"
+        settlement_status = "SETTLED"
         final_message = "TopUpNet payment completed"
+
+    SETTLEMENT_RECORDS.append(
+        create_settlement_record(data, transaction_id, settlement_status)
+    )
 
     callback_data = {
         "status": final_status,
         "message": final_message,
         "transaction_id": transaction_id,
         "reference": "TOPUPNET-MOCK",
+        "paylink_reference": paylink_reference,
     }
     Thread(
         target=send_callback,
@@ -122,7 +144,13 @@ def pay():
         message="Waiting for callback",
         transaction_id=transaction_id,
         reference="TOPUPNET-MOCK",
+        paylink_reference=paylink_reference,
     ), 202
+
+
+@app.get("/settlement")
+def settlement():
+    return settlement_csv_response(SETTLEMENT_RECORDS, request.args.get("date"))
 
 
 if __name__ == "__main__":

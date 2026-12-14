@@ -5,10 +5,13 @@ from uuid import uuid4
 
 from flask import Flask, jsonify, request
 
+from mock_billers.settlement import create_settlement_record, settlement_csv_response
+
 app = Flask(__name__)
+SETTLEMENT_RECORDS: list[dict[str, str]] = []
 
 
-def response_for(data: dict):
+def response_for(data: dict, *, is_payment: bool = False):
     """Return success, rejection, or an intentional server error."""
     scenario = str(data.get("mock_scenario", "")).lower()
     should_fail = (
@@ -23,17 +26,37 @@ def response_for(data: dict):
         ), 500
 
     if scenario in ("reject", "rejected"):
+        transaction_id = f"ECO-{uuid4().hex[:10]}"
+        if is_payment:
+            SETTLEMENT_RECORDS.append(
+                create_settlement_record(data, transaction_id, "REJECTED")
+            )
         return jsonify(
             status="rejected",
             message="Payment rejected by ElectroCo",
+            transaction_id=transaction_id,
+            reference="ELECTROCO-MOCK",
+            paylink_reference=data.get("paylink_reference"),
+        )
+
+    transaction_id = f"ECO-{uuid4().hex[:10]}"
+    if is_payment:
+        SETTLEMENT_RECORDS.append(
+            create_settlement_record(data, transaction_id, "SETTLED")
         )
 
     return jsonify(
         status="success",
         message="ElectroCo request completed",
-        transaction_id=f"ECO-{uuid4().hex[:10]}",
+        transaction_id=transaction_id,
         reference="ELECTROCO-MOCK",
+        paylink_reference=data.get("paylink_reference"),
     )
+
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
 
 
 @app.post("/inquire")
@@ -43,7 +66,15 @@ def inquire():
 
 @app.post("/pay")
 def pay():
-    return response_for(request.get_json(silent=True) or {})
+    data = request.get_json(silent=True) or {}
+    if not data.get("paylink_reference"):
+        return jsonify(status="failure", message="paylink_reference is required"), 400
+    return response_for(data, is_payment=True)
+
+
+@app.get("/settlement")
+def settlement():
+    return settlement_csv_response(SETTLEMENT_RECORDS, request.args.get("date"))
 
 
 if __name__ == "__main__":
