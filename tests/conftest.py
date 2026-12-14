@@ -11,7 +11,7 @@ from app.ledger import models as ledger_models  # noqa: F401
 from app.database import Base
 from app.deps import get_db
 from app.main import app
-
+from app.notifications import models as notification_models  # noqa: F401
 
 @pytest.fixture
 def session():
