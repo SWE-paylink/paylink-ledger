@@ -12,5 +12,5 @@ COPY mock_billers/ ./mock_billers/
 
 EXPOSE 5001 5002 5003
 
-# docker-compose overrides this command for each separate mock service.
-CMD ["python", "mock_billers/electroco_mock.py"]
+# Compose overrides this with the module for each mock service.
+CMD ["python", "-m", "mock_billers.electroco_mock"]

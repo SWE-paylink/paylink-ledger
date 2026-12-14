@@ -13,6 +13,9 @@ from app.deps import get_db
 from app.main import app
 
 from app.fees import models as fees_models  # noqa: F401
+from app.biller_integration import models as biller_integration_models  # noqa: F401
+
+
 @pytest.fixture
 def session():
     engine = create_engine(

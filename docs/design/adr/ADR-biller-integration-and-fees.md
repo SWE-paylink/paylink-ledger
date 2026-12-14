@@ -59,3 +59,15 @@ Commission is 40% of the service fee, not 40% of the bill amount. `CommissionSer
 - [ ] Person 2 supplies the payment and callback contracts and switches payment processing to the DB-backed fee/limit services.
 - [ ] Person 4 integrates the mock biller containers and includes this contribution in the ADR set.
 - [ ] The team confirms `ROUND_HALF_UP` and the final commission rounding point.
+
+
+# ADR-P3 addendum — TopUpNet callback idempotency
+
+P3 provides a database-backed idempotency guard in `app/biller_integration/callback_idempotency.py`. The guard uses a unique `paylink_reference` receipt, records duplicate deliveries, and invokes the supplied handler only for the first terminal callback.
+
+The callback receipt and the payment/ledger handler must share the same SQLAlchemy Session and transaction. A handler failure rolls back the receipt so the provider can retry. The helper returns `True` only after the first callback has been applied and committed; it returns `False` for duplicates.
+
+P2 owns the callback HTTP endpoint and must integrate the helper with its Payment state transition and Ledger hold settlement. P2 should publish `PaymentCompleted` or `PaymentFailed` only after the helper returns `True`. Publishing events from inside the handler is not allowed because an eventual transaction rollback must not leave a notification for a payment change that did not commit.
+
+The current key assumption is one terminal TopUpNet callback per PayLink payment, identified by `paylink_reference`. If the real TopUpNet contract supplies a dedicated immutable callback/event ID, the team should use that provider ID as the idempotency key while retaining `paylink_reference` for payment lookup.
+

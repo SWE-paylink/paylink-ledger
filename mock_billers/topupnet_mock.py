@@ -34,7 +34,7 @@ def is_local_callback(url: str) -> bool:
 
 
 def send_callback(callback_url: str, callback_data: dict) -> None:
-    """Send the final payment result after a short delay for local testing."""
+    """Send one final payment result after a short delay for local testing."""
     delay = float(os.getenv("MOCK_CALLBACK_DELAY_SECONDS", "1"))
     sleep(max(0, delay))
     try:
@@ -132,11 +132,17 @@ def pay():
         "reference": "TOPUPNET-MOCK",
         "paylink_reference": paylink_reference,
     }
-    Thread(
-        target=send_callback,
-        args=(callback_url, callback_data),
-        daemon=True,
-    ).start()
+
+    # Hard Case #6 can be exercised by asking the mock to deliver the same
+    # terminal callback twice. Default behavior remains a single delivery.
+    duplicate_requested = str(data.get("mock_duplicate_callback", "")).lower() == "true"
+    callback_attempts = 2 if duplicate_requested else 1
+    for _ in range(callback_attempts):
+        Thread(
+            target=send_callback,
+            args=(callback_url, callback_data),
+            daemon=True,
+        ).start()
 
     # The first response is pending; the final state arrives through the callback.
     return jsonify(
@@ -145,6 +151,7 @@ def pay():
         transaction_id=transaction_id,
         reference="TOPUPNET-MOCK",
         paylink_reference=paylink_reference,
+        callback_attempts=callback_attempts,
     ), 202
 
 

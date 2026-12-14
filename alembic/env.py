@@ -9,8 +9,8 @@ from app.accounts import models as accounts_models  # noqa: F401
 from app.audit import models  # noqa: F401
 from app.catalog import models as catalog_models  # noqa: F401
 from app.ledger import models as ledger_models  # noqa: F401
-
 from app.fees import models as fees_models  # noqa: F401
+from app.biller_integration import models as biller_integration_models  # noqa: F401
 
 config = context.config
 
