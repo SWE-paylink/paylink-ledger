@@ -16,6 +16,7 @@ class BillerResponse:
     message: str
     transaction_id: str | None = None
     biller_reference: str | None = None
+    paylink_reference: str | None = None
 
     @property
     def success(self) -> bool:

@@ -35,6 +35,7 @@ class TopUpNetAdapter(BillerAdapter):
                 str(body.get("message", status)),
                 transaction_id=body.get("transaction_id"),
                 biller_reference=body.get("reference"),
+                paylink_reference=body.get("paylink_reference"),
             )
         except requests.Timeout:
             return BillerResponse(BillerStatus.PENDING, "TopUpNet request timed out")
@@ -48,7 +49,7 @@ class TopUpNetAdapter(BillerAdapter):
         return self._request("pay", payment_data)
 
     def process_callback(self, callback: dict[str, Any]) -> BillerResponse:
-        """Convert a callback payload into the shared response format."""
+        """Translate callback data; Payment Processing owns state changes and idempotency."""
         status = str(callback.get("status", "")).lower()
         if status in ("success", "completed"):
             result_status = BillerStatus.SUCCESS
@@ -62,4 +63,5 @@ class TopUpNetAdapter(BillerAdapter):
             str(callback.get("message", status or "Callback received")),
             transaction_id=callback.get("transaction_id"),
             biller_reference=callback.get("reference"),
+            paylink_reference=callback.get("paylink_reference"),
         )

@@ -1,17 +1,22 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.accounts import models  # noqa: F401  (registers the tables)
+from app.accounts import models  # noqa: F401
 from app.audit import models as audit_models  # noqa: F401
+from app.biller_integration import models as biller_integration_models  # noqa: F401
 from app.catalog import models as catalog_models  # noqa: F401
-from app.ledger import models as ledger_models  # noqa: F401
 from app.database import Base
 from app.deps import get_db
+from app.fees import models as fees_models  # noqa: F401
+from app.ledger import models as ledger_models  # noqa: F401
 from app.main import app
 from app.notifications import models as notification_models  # noqa: F401
+
 
 @pytest.fixture
 def session():
@@ -33,10 +38,7 @@ def client(session):
     app.dependency_overrides.clear()
 
 
-# --- real PostgreSQL (only when TEST_DATABASE_URL is set; used for concurrency tests) -----------
-import os  # noqa: E402
-
-
+# Real PostgreSQL is used only by concurrency tests when TEST_DATABASE_URL is set.
 @pytest.fixture
 def pg_session_factory():
     url = os.getenv("TEST_DATABASE_URL")

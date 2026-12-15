@@ -40,6 +40,7 @@ class AquaCoAdapter(BillerAdapter):
             code = result.findtext("code", default="")
             message = result.findtext("message", default="AquaCo response")
             transaction_id = result.findtext("transaction_id")
+            paylink_reference = result.findtext("paylink_reference")
 
             if code in ("0", "SUCCESS"):
                 status = BillerStatus.SUCCESS
@@ -49,7 +50,12 @@ class AquaCoAdapter(BillerAdapter):
                 status = BillerStatus.FAILURE
                 message = self.ERROR_MESSAGES.get(code, message)
 
-            return BillerResponse(status, message, transaction_id=transaction_id)
+            return BillerResponse(
+                status,
+                message,
+                transaction_id=transaction_id,
+                paylink_reference=paylink_reference,
+            )
         except requests.Timeout:
             return BillerResponse(BillerStatus.PENDING, "AquaCo request timed out")
         except (requests.RequestException, ET.ParseError) as exc:
