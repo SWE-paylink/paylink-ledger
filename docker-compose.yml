@@ -51,8 +51,11 @@ services:
       dockerfile: Dockerfile.notifications
     environment:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink_dev}@rabbitmq:5672/
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/${POSTGRES_DB:-paylink}
     depends_on:
       rabbitmq:
+        condition: service_healthy
+      app:
         condition: service_healthy
     restart: unless-stopped
 

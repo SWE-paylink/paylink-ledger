@@ -80,3 +80,15 @@ def test_unreadable_message_does_not_stop_the_consumer():
     broker.publish(PAYMENT_EVENTS_QUEUE, "this is not json")
     publish_event(completed_event(), broker)
     assert len(sms.sent) == 1
+
+
+def test_consumer_passes_results_to_the_saver():
+    broker, sms = InMemoryBroker(), FakeChannel()
+    saved = []
+    start_notification_consumer(
+        broker,
+        {"sms": sms.send},
+        on_results=lambda payment_id, message, results: saved.append(payment_id),
+    )
+    publish_event(completed_event(), broker)
+    assert saved == ["p1"]
