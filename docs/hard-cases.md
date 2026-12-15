@@ -1,6 +1,6 @@
 # Hard cases and their automated tests
 
-Brief section 2.7 requires at least one automated test for each of the 8 hard cases. Each owner fills in the row of their own case.
+Brief section 2.7 requires at least one automated test for each of the 8 hard cases.
 
 | # | Situation | Owner | Test file and test name | Status |
 |---|---|---|---|---|
@@ -8,25 +8,30 @@ Brief section 2.7 requires at least one automated test for each of the 8 hard ca
 | 2 | Biller timeout becomes Unknown | Person 2 | (owner fills in) | pending |
 | 3 | AquaCo refuses with an error code | Person 3 | (owner fills in) | pending |
 | 4 | Two simultaneous payments, balance covers one | Person 1 | `tests/test_hard_case_4_concurrency.py::test_two_simultaneous_payments_balance_covers_one` | passing in CI |
-| 5 | SMS provider down | Person 4 | (owner fills in) | pending |
+| 5 | SMS provider down | Person 4 | `tests/test_notification_consumer.py::test_sms_provider_down_does_not_stop_push_or_the_payment`, `tests/test_notification_handler.py::test_sms_provider_down_does_not_stop_push`, `tests/test_notification_retry.py::test_marked_undelivered_after_three_retries` | passing in CI |
 | 6 | Duplicate TopUpNet callback | Person 3 | `tests/biller_integration/test_topupnet_hard_case.py::test_duplicate_topupnet_success_callback_charges_ledger_once` | P3 component test; P2 endpoint integration pending |
 | 7 | Settlement file disagrees with PayLink records | Person 4 | (owner fills in) | pending |
 | 8 | New biller added, no other module touched | Person 3 | (owner fills in) | pending |
 
 ## Hard case 4 in detail
 
-- Main test: balance 100.00, two payments of 80.00 released at the same instant by a barrier, repeated for 15 rounds. Exactly one hold succeeds and the other is refused with `InsufficientFundsError` (the Rejected transition). The balance ends at available 20.00 and held 80.00.
-- Related tests in the same file: many wallets in parallel, top-ups mixed with holds, release against charge, simultaneous full refunds, simultaneous refund requests, simultaneous approvals.
-- Every scenario also checks NFR-1 (no negative balance, no double charge) and NFR-5 (100% of ledger entries have an audit record).
-- Earlier basic tests: `tests/test_ledger_concurrency.py`.
-- How it is enforced: row locks in PostgreSQL (`SELECT ... FOR UPDATE`), described in `docs/contracts.md`, section "Concurrency rules".
-- Tests need a real PostgreSQL; the CI workflow starts one as a service, so they run on every push.
+- Main test: balance 100.00, two payments of 80.00 released at the same instant by a barrier, repeated for 15 rounds. Exactly one hold succeeds and the other is refused with `InsufficientFundsError`. The balance ends at available 20.00 and held 80.00.
+- Related tests cover many wallets in parallel, top-ups mixed with holds, release against charge, simultaneous full refunds, simultaneous refund requests, and simultaneous approvals.
+- Tests check NFR-1 (no negative balance or double charge) and NFR-5 (every ledger entry has an audit record).
+- The concurrency behavior uses PostgreSQL row locks (`SELECT ... FOR UPDATE`) and is exercised in CI with PostgreSQL.
+
+## Hard case 5 in detail
+
+- The SMS channel fails on every attempt. A `PaymentCompleted` event is published through an in-memory broker. Publishing still succeeds, SMS is attempted four times (the first attempt plus three retries), and push delivery still succeeds.
+- Related tests cover retry behavior, completed/failed/unknown event handling, and malformed messages.
+- A CI step publishes a demo payment event through real RabbitMQ and checks that the notification worker logs the SMS and push messages.
+- Notification results are persisted in the `notifications` and `notification_attempts` tables. Unit tests verify delivered and undelivered results and attempt history; provider-down behavior is tested with fake channels.
 
 ## Hard case 6 in detail
 
-- TopUpNet uses `paylink_reference` as the idempotency key for its one terminal callback per payment.
-- `TopUpNetCallbackReceipt` stores the first terminal callback under a database UNIQUE constraint. It is durable across application restarts and works across multiple app workers.
-- `process_topupnet_callback_once()` calls the supplied payment/ledger handler only for the first callback. A duplicate increments `duplicate_count` and returns `False`; a duplicate with a different payload also increments `conflicting_duplicate_count` and is not applied.
+- TopUpNet uses `paylink_reference` as the idempotency key for its terminal callback.
+- `TopUpNetCallbackReceipt` stores the first terminal callback under a database UNIQUE constraint. The receipt is durable across application restarts and works across multiple application workers.
+- `process_topupnet_callback_once()` invokes the supplied payment/ledger handler only for the first callback. A duplicate increments `duplicate_count` and returns `False`; a duplicate with a different payload is also recorded and is not applied.
 - The receipt and the supplied handler's database changes use the same SQLAlchemy Session/transaction. If the handler fails, the transaction rolls back and the callback can be retried.
 - The mock can send the same callback twice when `/pay` receives `mock_duplicate_callback: true`; default behavior remains one callback.
 - P3 component test: `tests/biller_integration/test_topupnet_hard_case.py::test_duplicate_topupnet_success_callback_charges_ledger_once`.

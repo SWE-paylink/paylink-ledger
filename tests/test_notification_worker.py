@@ -5,11 +5,21 @@ import pytest
 from app.events.publisher import PAYMENT_EVENTS_QUEUE
 from app.notifications.worker import (
     build_channels,
+    make_result_saver,
     run_worker,
     send_push,
     send_sms,
 )
+from datetime import datetime, timezone
+from decimal import Decimal
 
+from sqlalchemy import select
+
+from app.events.payment_events import PaymentCompleted, event_to_json
+from app.notifications.models import Notification
+from app.notifications.retry import SendResult
+
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
 
 class FakeBroker:
     """A pretend broker that records what the worker asks it to do."""
@@ -68,3 +78,46 @@ def test_console_channels_write_the_message_to_the_log(caplog):
 
 def test_channels_include_sms_and_push():
     assert set(build_channels()) == {"sms", "push"}
+
+
+class DeliveringBroker(FakeBroker):
+    """A fake broker that hands one message to the subscriber when consuming starts."""
+
+    def __init__(self, body):
+        super().__init__()
+        self.body = body
+        self.callback = None
+
+    def subscribe(self, queue, callback):
+        super().subscribe(queue, callback)
+        self.callback = callback
+
+    def run_forever(self):
+        super().run_forever()
+        self.callback(self.body)
+
+
+def test_worker_stores_the_result_of_every_channel(session):
+    event = PaymentCompleted(
+        "p1", "c1", Decimal("350.00"), Decimal("2.50"), Decimal("352.50"), NOW
+    )
+    broker = DeliveringBroker(event_to_json(event))
+    run_worker(
+        lambda: broker,
+        build_channels(),
+        sleep=lambda seconds: None,
+        on_results=make_result_saver(lambda: session),
+    )
+    saved = session.scalars(select(Notification).order_by(Notification.channel)).all()
+    assert [(n.channel, n.status) for n in saved] == [
+        ("push", "delivered"),
+        ("sms", "delivered"),
+    ]
+    assert all(n.payment_id == "p1" for n in saved)
+
+
+def test_a_storage_failure_is_logged_and_does_not_raise(session, caplog):
+    saver = make_result_saver(lambda: session)
+    saver("p1", "text", {"sms": SendResult("bogus", 1)})
+    assert session.scalars(select(Notification)).all() == []
+    assert "Could not store" in caplog.text  

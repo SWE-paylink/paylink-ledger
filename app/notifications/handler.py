@@ -14,7 +14,7 @@ def build_message(event):
     return None
 
 
-def handle_payment_event(body, channels):
+def handle_payment_event(body, channels, on_results=None):
     event = event_from_json(body)
     message = build_message(event)
     if message is None:
@@ -24,4 +24,6 @@ def handle_payment_event(body, channels):
         results[name] = send_with_retry(
             lambda text, send=send: send(event.customer_id, text), message
         )
+    if on_results is not None:
+        on_results(event.payment_id, message, results)
     return results
