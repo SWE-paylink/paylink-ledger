@@ -71,3 +71,29 @@ def test_sms_provider_down_does_not_stop_push():
     assert results["sms"].status == "undelivered"
     assert results["sms"].attempts == 4
     assert results["push"].status == "delivered"
+
+
+def test_results_are_passed_to_the_saver():
+    sms = FakeChannel()
+    saved = []
+    handle_payment_event(
+        completed_body(),
+        {"sms": sms.send},
+        on_results=lambda payment_id, message, results: saved.append(
+            (payment_id, message, results)
+        ),
+    )
+    payment_id, message, results = saved[0]
+    assert payment_id == "p1"
+    assert message == "Your payment of 352.50 EGP was completed."
+    assert results["sms"].status == "delivered"
+
+
+def test_unknown_payment_saves_nothing():
+    sms = FakeChannel()
+    saved = []
+    body = event_to_json(PaymentUnknown("p3", "c1", "REF-1", "timeout", NOW))
+    handle_payment_event(
+        body, {"sms": sms.send}, on_results=lambda *args: saved.append(args)
+    )
+    assert saved == []

@@ -35,6 +35,9 @@ def run_worker(broker_factory, channels, attempts=DEFAULT_ATTEMPTS, delay=DEFAUL
                 raise
             sleep(delay)
 
+def make_result_saver(session_factory):
+    raise NotImplementedError
+
 
 def main():
     from app.events.rabbitmq_broker import RabbitMQBroker
