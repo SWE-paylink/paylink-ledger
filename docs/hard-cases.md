@@ -18,7 +18,7 @@ Brief section 2.7 requires at least one automated test for each of the 8 hard ca
 
 | 4 | Two simultaneous payments, balance covers one | Person 1 | `tests/test\_hard\_case\_4\_concurrency.py::test\_two\_simultaneous\_payments\_balance\_covers\_one` | passing in CI |
 
-| 5 | SMS provider down | Person 4 | (owner fills in) | pending |
+| 5 | SMS provider down | Person 4 | `tests/test_notification_consumer.py::test_sms_provider_down_does_not_stop_push_or_the_payment`, `tests/test_notification_handler.py::test_sms_provider_down_does_not_stop_push`, `tests/test_notification_retry.py::test_marked_undelivered_after_three_retries`, CI step "Payment event reaches the notification worker through RabbitMQ" | passing in CI (the undelivered status is not stored yet) |
 
 | 6 | Duplicate TopUpNet callback | Person 3 | (owner fills in) | pending |
 
@@ -44,3 +44,14 @@ Brief section 2.7 requires at least one automated test for each of the 8 hard ca
 
 \- Tests need a real PostgreSQL; the CI workflow starts one as a service, so they run on every push.
 
+\## Hard case 5 in detail
+
+\- Main test: the SMS channel fails on every attempt. A `PaymentCompleted` event is published through an in-memory broker. The publish still returns `True` (the notification problem does not reach the publisher), the SMS is tried 4 times (the first attempt plus 3 retries), and the push message is still delivered.
+
+\- Related tests: the retry rule (delivered on the first attempt, delivered after 2 failures, undelivered after the retries), the handler (completed sends SMS and push, failed includes the reason, unknown sends nothing), and the consumer (an unreadable message does not stop it).
+
+\- Real RabbitMQ: a CI step publishes a demo payment event and checks that the notification worker, running in docker compose, logs the SMS and push messages. This covers the path through the real broker for the normal case; the provider-down behaviour is covered by the unit tests above with fake channels.
+
+\- Not covered yet: the `undelivered` status is returned as a result but not stored, because the notifications tables are not created yet. The provider-down case is not run against the real RabbitMQ. That the payment itself stays Completed is the state of Payment Processing; these tests show that a notification failure cannot make the publish fail.
+
+\- The unit tests use fake providers and a fake broker, so they need no real SMS service, no RabbitMQ and no PostgreSQL. The CI step uses the real RabbitMQ.
