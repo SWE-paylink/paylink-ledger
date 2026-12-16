@@ -59,5 +59,43 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  electroco:
+    build:
+      context: .
+      dockerfile: mock_billers/Dockerfile
+    command: ["python", "-m", "mock_billers.electroco_mock"]
+    ports:
+      - "5001:5001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  aquaco:
+    build:
+      context: .
+      dockerfile: mock_billers/Dockerfile
+    command: ["python", "-m", "mock_billers.aquaco_mock"]
+    ports:
+      - "5002:5002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5002/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  topupnet:
+    build:
+      context: .
+      dockerfile: mock_billers/Dockerfile
+    command: ["python", "-m", "mock_billers.topupnet_mock"]
+    ports:
+      - "5003:5003"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5003/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 volumes:
   pgdata:
