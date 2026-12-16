@@ -6,6 +6,7 @@ from io import StringIO
 
 SETTLED = "SETTLED"  # the status the mock billers write for a received payment
 COMPLETED = "Completed"
+FAILED = "Failed"
 PENDING_STATUSES = {"Unknown", "SentToBiller"}
 
 MATCHED = "matched"
@@ -91,13 +92,13 @@ def _compare(payment, record, file_day):
 
     if payment.status in PENDING_STATUSES:
         if settled and record.amount == payment.bill_amount:
-            return item(RESOLVE_COMPLETED, "Completed", "the biller received it")
+            return item(RESOLVE_COMPLETED, COMPLETED, "the biller received it")
         if settled:
             return item(AMOUNT_MISMATCH, note="amount differs, needs a review")
         if record is not None:
-            return item(RESOLVE_FAILED, "Failed", "the biller rejected it")
+            return item(RESOLVE_FAILED, FAILED , "the biller rejected it")
         if _sent_on_or_before(payment, file_day):
-            return item(RESOLVE_FAILED, "Failed", "not in the file of its day")
+            return item(RESOLVE_FAILED, FAILED , "not in the file of its day")
         return item(NOT_DUE, note="the file of its day is not here yet")
     if payment.status == COMPLETED:
         if not settled:
