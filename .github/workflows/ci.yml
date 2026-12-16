@@ -66,6 +66,13 @@ jobs:
           echo "The notification worker did not send the messages in time"
           docker compose logs notifications
           exit 1
+      - name: Mock billers write settlement files
+        run: |
+          REF="CI-REF-$(date +%s)"
+          curl --fail -s -X POST http://localhost:5001/pay \
+            -H "Content-Type: application/json" \
+            -d "{\"paylink_reference\":\"$REF\",\"amount\":\"352.50\",\"service_id\":\"electricity\"}"
+          curl --fail -s "http://localhost:5001/settlement?date=$(date -u +%F)" | grep -F "$REF" | grep -F "352.50,EGP,SETTLED"    
       - name: Smoke test accounts API on PostgreSQL
         run: |
           curl --fail -X POST http://localhost:8000/api/accounts/register \
