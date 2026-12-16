@@ -10,6 +10,7 @@ from app.accounts.service import AccountService
 from app.ledger.service import LedgerService
 from app.biller_integration.schemas.biller_responses import BillerResponse, BillerStatus
 from app.events.payment_events import PaymentCompleted, PaymentFailed, PaymentUnknown, event_from_json
+from app.payments.worker import retry_due_unknown_payments
 
 
 def _request():
@@ -178,6 +179,29 @@ def test_unknown_payment_stops_after_three_pending_requeries(session):
         assert result.retry_count == expected_count
 
     assert result.next_retry_at is None
+
+
+def test_retry_worker_processes_only_due_unknown_payments(session):
+    payment, _ = _held_payment(session)
+    service = PaymentService(session)
+    service.process_with_biller(
+        payment.payment_id,
+        FakeAdapter(BillerResponse(BillerStatus.PENDING, "timeout")),
+        {},
+    )
+    payment.next_retry_at = payment.updated_at
+    session.commit()
+
+    results = retry_due_unknown_payments(
+        session,
+        lambda _: FakeAdapter(
+            BillerResponse(BillerStatus.PENDING, "still pending"),
+            BillerResponse(BillerStatus.SUCCESS, "confirmed"),
+        ),
+    )
+
+    assert len(results) == 1
+    assert results[0].status == PaymentState.COMPLETED.value
 
 
 def test_unknown_payment_resolves_to_completed_and_charges_hold(session):

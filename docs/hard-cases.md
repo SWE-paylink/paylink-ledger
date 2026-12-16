@@ -4,8 +4,8 @@ Brief section 2.7 requires at least one automated test for each of the 8 hard ca
 
 | # | Situation | Owner | Test file and test name | Status |
 |---|---|---|---|---|
-| 1 | Duplicate request, same idempotency key | Person 2 | (owner fills in) | pending |
-| 2 | Biller timeout becomes Unknown | Person 2 | (owner fills in) | pending |
+| 1 | Duplicate request, same idempotency key | Person 2 | `tests/test_payment_service.py::test_same_idempotency_key_returns_the_original_payment`, `tests/test_payment_service.py::test_reusing_key_for_different_request_is_rejected` | passing in CI |
+| 2 | Biller timeout becomes Unknown | Person 2 | `tests/test_payment_service.py::test_pending_biller_call_becomes_unknown_and_keeps_hold`, `tests/test_payment_service.py::test_unknown_payment_resolves_to_completed_and_charges_hold`, `tests/test_payment_service.py::test_unknown_payment_resolves_to_failed_and_releases_hold` | passing locally; CI after push |
 | 3 | AquaCo refuses with an error code | Person 3 | (owner fills in) | pending |
 | 4 | Two simultaneous payments, balance covers one | Person 1 | `tests/test_hard_case_4_concurrency.py::test_two_simultaneous_payments_balance_covers_one` | passing in CI |
 | 5 | SMS provider down | Person 4 | `tests/test_notification_consumer.py::test_sms_provider_down_does_not_stop_push_or_the_payment`, `tests/test_notification_handler.py::test_sms_provider_down_does_not_stop_push`, `tests/test_notification_retry.py::test_marked_undelivered_after_three_retries` | passing in CI |
