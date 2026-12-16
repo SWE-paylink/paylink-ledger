@@ -7,6 +7,7 @@ from app.catalog.service import AmountOutOfRangeError, CatalogService, ServiceNo
 from app.deps import get_db
 from app.ledger.service import InsufficientFundsError
 from app.payments import schemas
+from app.payments.fraud import FraudRejectedError
 from app.payments.service import (
     IdempotencyConflictError,
     PaymentNotFoundError,
@@ -38,6 +39,7 @@ def create_payment(body: schemas.PaymentCreateRequest, db: Session = Depends(get
             fee_amount=body.fee_amount,
         )
         if payment.status == PaymentState.INITIATED.value:
+            service.run_fraud_checks(payment.payment_id)
             service.hold_payment(payment.payment_id)
         return payment
     except ServiceNotFoundError:
@@ -50,6 +52,18 @@ def create_payment(body: schemas.PaymentCreateRequest, db: Session = Depends(get
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except InvalidPaymentTransition as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    except FraudRejectedError as exc:
+        if payment.status == PaymentState.INITIATED.value:
+            service.transition_payment(payment.payment_id, PaymentState.REJECTED, str(exc))
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+
+
+@router.get("/reference/{reference}", response_model=schemas.PaymentResponse)
+def get_payment_by_reference(reference: str, db: Session = Depends(get_db)):
+    try:
+        return PaymentService(db).get_by_reference(reference)
+    except PaymentNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Payment not found") from None
 
 
 @router.get("/{payment_id}", response_model=schemas.PaymentResponse)

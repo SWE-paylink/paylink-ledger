@@ -80,11 +80,15 @@ def test_holding_payment_reserves_total_and_changes_state(session):
 
 
 class FakeAdapter:
-    def __init__(self, response):
+    def __init__(self, response, inquiry_response=None):
         self.response = response
+        self.inquiry_response = inquiry_response or response
 
     def pay(self, payment_data):
         return self.response
+
+    def inquire(self, service_id, customer_inputs):
+        return self.inquiry_response
 
 
 class FakeBroker:
@@ -152,5 +156,67 @@ def test_pending_biller_call_becomes_unknown_and_keeps_hold(session):
     )
 
     assert result.status == PaymentState.UNKNOWN.value
+    assert result.retry_count == 0
+    assert result.next_retry_at is not None
     assert LedgerService(session).balance(wallet_id).held == Decimal("102.50")
     assert isinstance(event_from_json(broker.messages[0][1]), PaymentUnknown)
+
+
+def test_unknown_payment_stops_after_three_pending_requeries(session):
+    payment, _ = _held_payment(session)
+    service = PaymentService(session)
+    service.process_with_biller(
+        payment.payment_id,
+        FakeAdapter(BillerResponse(BillerStatus.PENDING, "timeout")),
+        {},
+    )
+    adapter = FakeAdapter(BillerResponse(BillerStatus.PENDING, "still pending"))
+
+    for expected_count in (1, 2, 3):
+        result = service.resolve_unknown(payment.payment_id, adapter, {})
+        assert result.status == PaymentState.UNKNOWN.value
+        assert result.retry_count == expected_count
+
+    assert result.next_retry_at is None
+
+
+def test_unknown_payment_resolves_to_completed_and_charges_hold(session):
+    payment, wallet_id = _held_payment(session)
+    PaymentService(session).process_with_biller(
+        payment.payment_id,
+        FakeAdapter(BillerResponse(BillerStatus.PENDING, "timeout")),
+        {},
+    )
+
+    result = PaymentService(session).resolve_unknown(
+        payment.payment_id,
+        FakeAdapter(
+            BillerResponse(BillerStatus.PENDING, "still pending"),
+            BillerResponse(BillerStatus.SUCCESS, "confirmed"),
+        ),
+        {},
+    )
+
+    assert result.status == PaymentState.COMPLETED.value
+    assert LedgerService(session).balance(wallet_id).held == Decimal("0.00")
+
+
+def test_unknown_payment_resolves_to_failed_and_releases_hold(session):
+    payment, wallet_id = _held_payment(session)
+    PaymentService(session).process_with_biller(
+        payment.payment_id,
+        FakeAdapter(BillerResponse(BillerStatus.PENDING, "timeout")),
+        {},
+    )
+
+    result = PaymentService(session).resolve_unknown(
+        payment.payment_id,
+        FakeAdapter(
+            BillerResponse(BillerStatus.PENDING, "still pending"),
+            BillerResponse(BillerStatus.FAILURE, "not found"),
+        ),
+        {},
+    )
+
+    assert result.status == PaymentState.FAILED.value
+    assert LedgerService(session).balance(wallet_id).available == Decimal("150.00")

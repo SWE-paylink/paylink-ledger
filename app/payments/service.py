@@ -1,6 +1,7 @@
 """Payment creation and idempotency rules."""
 
 import uuid
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -14,6 +15,12 @@ from app.accounts.models import Wallet
 from app.events.broker import Broker
 from app.events.payment_events import PaymentCompleted, PaymentFailed, PaymentUnknown
 from app.events.publisher import publish_event
+from app.payments.fraud import (
+    BlockedAccountCheck,
+    FraudContext,
+    PaymentLimitCheck,
+    VelocityCheck,
+)
 from app.payments.models import Payment, PaymentStatusHistory
 from app.payments.states import InvalidPaymentTransition, PaymentState, transition
 
@@ -31,6 +38,8 @@ class PaymentNotFoundError(PaymentError):
 
 
 class PaymentService:
+    RETRY_DELAYS_MINUTES = (1, 5, 15)
+
     def __init__(self, session: Session):
         self.session = session
 
@@ -39,6 +48,26 @@ class PaymentService:
         if payment is None:
             raise PaymentNotFoundError(str(payment_id))
         return payment
+
+    def get_by_reference(self, reference: str) -> Payment:
+        payment = self.session.scalar(
+            select(Payment).where(Payment.reference == reference)
+        )
+        if payment is None:
+            raise PaymentNotFoundError(reference)
+        return payment
+
+    def run_fraud_checks(self, payment_id: uuid.UUID) -> None:
+        payment = self.get_payment(payment_id)
+        wallet = self.session.get(Wallet, payment.wallet_id)
+        if wallet is None or wallet.account is None:
+            raise PaymentError("Payment wallet has no customer account")
+        chain = BlockedAccountCheck(
+            PaymentLimitCheck(self.session, VelocityCheck(self.session))
+        )
+        chain.check(
+            FraudContext(payment, wallet.account, datetime.now(timezone.utc))
+        )
 
     def create_payment(
         self,
@@ -108,6 +137,11 @@ class PaymentService:
         payment.status = target.value
         if target in {PaymentState.FAILED, PaymentState.UNKNOWN}:
             payment.failure_reason = reason
+        if target is PaymentState.UNKNOWN:
+            payment.retry_count = 0
+            payment.next_retry_at = datetime.now(timezone.utc) + timedelta(minutes=1)
+        elif target in {PaymentState.COMPLETED, PaymentState.FAILED}:
+            payment.next_retry_at = None
         self.session.add(
             PaymentStatusHistory(
                 payment_id=payment.payment_id,
@@ -209,6 +243,77 @@ class PaymentService:
 
         ledger.release(hold.hold_id, actor_id=actor_id, reason=response.message)
         result = self.transition_payment(payment.payment_id, PaymentState.FAILED, response.message)
+        if broker is not None:
+            publish_event(
+                PaymentFailed(
+                    str(result.payment_id), customer_id, response.message, result.updated_at
+                ),
+                broker,
+            )
+        return result
+
+    def resolve_unknown(
+        self,
+        payment_id: uuid.UUID,
+        adapter: BillerAdapter,
+        payment_data: dict,
+        actor_id: str = "payments",
+        broker: Broker | None = None,
+    ) -> Payment:
+        """Re-query an Unknown payment and settle its existing hold safely."""
+        payment = self.session.get(Payment, payment_id)
+        if payment is None:
+            raise PaymentNotFoundError(str(payment_id))
+        if PaymentState(payment.status) is not PaymentState.UNKNOWN:
+            raise InvalidPaymentTransition(
+                f"Cannot resolve payment in state {payment.status}"
+            )
+
+        hold = self.session.scalar(select(Hold).where(Hold.payment_id == payment.payment_id))
+        if hold is None:
+            raise PaymentError("Unknown payment has no wallet hold")
+
+        response = adapter.inquire(str(payment.service_id), {
+            "payment_id": str(payment.payment_id),
+            "reference": payment.reference,
+            **payment_data,
+        })
+        customer_id = str(self.session.get(Wallet, payment.wallet_id).account.customer_id)
+        ledger = LedgerService(self.session)
+
+        if response.status is BillerStatus.PENDING:
+            if payment.retry_count < len(self.RETRY_DELAYS_MINUTES):
+                payment.retry_count += 1
+                if payment.retry_count < len(self.RETRY_DELAYS_MINUTES):
+                    following_delay = self.RETRY_DELAYS_MINUTES[payment.retry_count]
+                    payment.next_retry_at = datetime.now(timezone.utc) + timedelta(minutes=following_delay)
+                else:
+                    payment.next_retry_at = None
+            else:
+                payment.next_retry_at = None
+            self.session.commit()
+            self.session.refresh(payment)
+            return payment
+
+        if response.status is BillerStatus.SUCCESS:
+            ledger.charge(hold.hold_id, actor_id=actor_id)
+            result = self.transition_payment(
+                payment.payment_id, PaymentState.COMPLETED, response.message
+            )
+            if broker is not None:
+                publish_event(
+                    PaymentCompleted(
+                        str(result.payment_id), customer_id, result.bill_amount,
+                        result.fee_amount, result.total_amount, result.updated_at,
+                    ),
+                    broker,
+                )
+            return result
+
+        ledger.release(hold.hold_id, actor_id=actor_id, reason=response.message)
+        result = self.transition_payment(
+            payment.payment_id, PaymentState.FAILED, response.message
+        )
         if broker is not None:
             publish_event(
                 PaymentFailed(
