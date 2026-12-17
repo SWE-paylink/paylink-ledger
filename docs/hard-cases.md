@@ -10,7 +10,7 @@ Brief section 2.7 requires at least one automated test for each of the 8 hard ca
 | 4 | Two simultaneous payments, balance covers one | Person 1 | `tests/test_hard_case_4_concurrency.py::test_two_simultaneous_payments_balance_covers_one` | passing in CI |
 | 5 | SMS provider down | Person 4 | `tests/test_notification_consumer.py::test_sms_provider_down_does_not_stop_push_or_the_payment`, `tests/test_notification_handler.py::test_sms_provider_down_does_not_stop_push`, `tests/test_notification_retry.py::test_marked_undelivered_after_three_retries` | passing in CI |
 | 6 | Duplicate TopUpNet callback | Person 3 | `tests/biller_integration/test_topupnet_hard_case.py::test_duplicate_topupnet_success_callback_charges_ledger_once` | P3 component test; P2 endpoint integration pending |
-| 7 | Settlement file disagrees with PayLink records | Person 4 | (owner fills in) | pending |
+| 7 | Settlement file disagrees with PayLink records | Person 4 | `tests/test_reconciliation.py::test_hard_case_7_failed_payment_listed_in_the_file_is_flagged` and the other tests in `tests/test_reconciliation.py` | passing in CI (the engine only; not yet run on the real payments table) |
 | 8 | New biller added, no other module touched | Person 3 | (owner fills in) | pending |
 
 ## Hard case 4 in detail
@@ -37,3 +37,9 @@ Brief section 2.7 requires at least one automated test for each of the 8 hard ca
 - P3 component test: `tests/biller_integration/test_topupnet_hard_case.py::test_duplicate_topupnet_success_callback_charges_ledger_once`.
 - Concurrent PostgreSQL test: `tests/biller_integration/test_topupnet_hard_case.py::test_concurrent_duplicate_topupnet_callbacks_charge_once`.
 - P2 must call this helper from the actual callback endpoint, update Payment state and settle the hold in the same Session, and publish the payment event only when the helper returns `True`. Until that route-level integration exists, this hard case is not fully end-to-end complete.
+
+## Hard case 7 in detail
+
+- Main test: PayLink has a payment as Failed, and the settlement file lists the same reference as settled. The reconciliation flags it as `settled_but_not_paid`, counts it as a discrepancy for support to review, and proposes no change.
+- Related tests (same file): matched payment, Unknown payment settled or missing from the file of its day, a payment sent after the file day (not judged yet), a payment waiting for a callback, a record with no payment (flagged, nothing created), a different amount, a Completed payment missing from the file, a reference listed twice, and CSV parsing with exact amounts.
+- Not covered yet: the engine is tested with a fake payment object, not with the real payments table. Applying the proposals (state changes and ledger movements) and saving the report in the database are not built yet.
