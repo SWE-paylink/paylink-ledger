@@ -980,3 +980,279 @@ AI added 8 tests in tests/test_hard_case_4_concurrency.py: two payments of 80.00
 **Verdict**
 
 (fill in after running pytest with TEST_DATABASE_URL, ruff and docker compose on your machine) Check done by the AI in its own environment: pytest passed 5 times in a row on PostgreSQL 16 (153 tests), and when the wallet lock was removed from hold() on purpose, 3 concurrency tests failed, so the tests really detect the bug. Note for the report: the refund request race was found by the new test, not by reading the code.
+
+
+
+
+
+
+## Member 3 · Phase 2 Biller Integration & Fees
+
+The following entries document six important AI-assisted interactions from Member 3's Phase 2 implementation. Prompts marked as reconstructed are English translations or summaries of the original requests, not claimed to be verbatim transcripts.
+
+### 1. Fee Engine — Strategy Pattern and Testing
+
+2026-12-07 · ChatGPT (model not recorded)
+
+**Prompt**
+
+> Context: I am Person 3 working on the PayLink Phase 2 project. My responsibility includes developing the Fee Engine.
+>
+> Task: Implement a Fee Engine using the Strategy pattern.
+>
+> Requirements:
+> - Support fixed fees for Electricity and Water.
+> - Support percentage fees for Mobile Top-up, with a minimum fee.
+> - Support tiered fees for Internet payments.
+> - Support promotions that waive the service fee.
+> - Calculate agent commission as 40% of the service fee.
+> - Use Decimal for all monetary calculations.
+> - Apply ROUND_HALF_UP for monetary rounding.
+>
+> Constraints:
+> - Follow the project brief and avoid unnecessary abstractions.
+> - Write tests for the main fee scenarios and boundary values.
+> - Keep the implementation understandable and suitable for a student project.
+>
+> Output: Fee strategy classes, calculator implementation, and automated tests.
+
+**AI response**
+
+AI produced a Strategy-based implementation with a common FeeStrategy interface and fixed, percentage, tiered, and zero-fee strategies. It also provided a FeeCalculator and tests for the required fee scenarios, including the 200 EGP Internet fee boundary.
+
+The implementation was later extended with database-backed fee rules, promotions, payment-limit configuration, and commission calculation.
+
+**Verdict**
+
+Revised: The first implementation introduced more structure and complexity than I needed. I asked for a simpler version with only the necessary files and logic, without unnecessary advanced abstractions.
+
+The final implementation retained the required Strategy pattern and Decimal-based calculations. Database-backed fee configuration was kept as a separate extension so that administrators could change fee rules without rebuilding the calculator.
+
+One integration limitation remains: Payment Processing must call DatabaseFeeCalculator for database changes to affect actual transactions.
+
+### 2. Biller Integration — Adapters and Factory
+
+2026-12-07 · ChatGPT (model not recorded)
+
+**Prompt**
+
+> Context: PayLink Phase 2, Person 3. The Payment Processing component must communicate with three different billers without depending on their individual API protocols.
+>
+> The billers use different communication formats:
+> - ElectroCo: REST API with JSON.
+> - AquaCo: SOAP-style XML over HTTP.
+> - TopUpNet: REST API with JSON and asynchronous callbacks.
+>
+> Task: Build the Biller Integration module using the Adapter pattern and a common BillerAdapter interface.
+>
+> Requirements:
+> - Each biller must have its own adapter.
+> - All adapters must return a common BillerResponse.
+> - Use a Factory to select the correct adapter.
+> - Keep biller-specific request and response handling inside the adapters.
+> - Handle successful, rejected, pending, and failed responses.
+>
+> Constraints:
+> - Work in clear stages.
+> - Follow the project structure.
+> - Do not add unnecessary files or complicated abstractions.
+> - Include tests for the adapters and factory.
+>
+> Output: Interfaces, adapters, factory, response schemas, and tests.
+
+**AI response**
+
+AI created the common BillerAdapter interface, three provider-specific adapters, a shared BillerResponse schema, and an AdapterFactory.
+
+ElectroCo handled JSON requests, AquaCo handled XML requests and responses, and TopUpNet handled REST responses and callback payload translation.
+
+**Verdict**
+
+Revised: The initial implementation was more complicated than necessary. I repeatedly reviewed the proposed files and asked whether every file was actually required by the project.
+
+The implementation was simplified to retain the essential Adapter, Factory, and Strategy responsibilities without adding unnecessary modules.
+
+The adapters and their tests were subsequently verified as part of the local test suite and GitHub Actions.
+
+A remaining contract limitation was documented for ElectroCo V2: the exact external signing algorithm and field names still require confirmation from the biller specification.
+
+### 3. Mock Billers — Independent Test Servers
+
+2026-12-09 · ChatGPT (model not recorded)
+
+**Prompt**
+
+> Context: I have implemented the Biller Integration adapters, but I need to test them without contacting real biller companies.
+>
+> Task: Build three fake biller servers that simulate the real providers.
+>
+> Create:
+> - mock_billers/electroco_mock.py
+> - mock_billers/aquaco_mock.py
+> - mock_billers/topupnet_mock.py
+>
+> Requirements:
+> - ElectroCo must simulate a REST/JSON API.
+> - AquaCo must simulate XML requests and responses over HTTP.
+> - TopUpNet must simulate REST/JSON payments and asynchronous callbacks.
+> - Each mock must support successful payments, rejected payments, and intentional failures.
+> - TopUpNet should initially return Pending and later send a callback with the final result.
+>
+> Constraints:
+> - The mocks must be testable without contacting external companies.
+> - Keep the implementation simple.
+> - Include tests for the important scenarios.
+>
+> Output: Three independent mock servers and their tests.
+
+**AI response**
+
+AI created the three mock servers and tests for successful payments, rejection, intentional failures, and TopUpNet's asynchronous callback flow.
+
+The mocks were implemented so the adapters could be tested against simulated biller behavior.
+
+**Verdict**
+
+Improved: My first manual test opened the server root URL and returned 404 Not Found. I investigated the issue and clarified that the root URL was not necessarily a registered endpoint.
+
+I then tested the actual biller routes and the corresponding mock test cases rather than treating the root URL response as proof that the server was broken.
+
+The three mock billers' main scenarios were subsequently tested successfully.
+
+### 4. Hard Cases — AquaCo Rejection and Factory Extensibility
+
+2026-12-13 · ChatGPT (model not recorded)
+
+**Prompt**
+
+> Context: Person 3 is responsible for Hard Cases 3, 6, and 8 in the PayLink project.
+>
+> Task: Implement and verify the remaining adapter-level cases:
+>
+> Hard Case 3:
+> - AquaCo rejects a payment and returns a specific error code.
+> - The AquaCo adapter must translate this response into the common BillerResponse format.
+> - The resulting status must be FAILURE, with a meaningful error message.
+>
+> Hard Case 8:
+> - Demonstrate that a new biller can be added without modifying the existing adapter or factory implementation.
+> - Use the Factory's registration/configuration mechanism.
+>
+> Constraints:
+> - Follow the existing architecture.
+> - Add automated tests.
+> - Do not rewrite working adapters.
+>
+> Output: The smallest necessary implementation and tests.
+
+**AI response**
+
+AI added an AquaCo rejection test using error code AQUA_002 and verified that the adapter returns BillerStatus.FAILURE.
+
+It also added a factory extensibility test showing that a new adapter can be registered through the injected adapter mapping.
+
+**Verdict**
+
+Accepted with qualification.
+
+The AquaCo error-code behavior is covered by an automated test.
+
+The factory test demonstrates extensibility at the unit-test level. However, the application composition root still needs to provide the new adapter registration when a real additional biller is integrated.
+
+I kept this distinction in the documentation rather than claiming that the entire application had already been extended end-to-end.
+
+### 5. Mock Settlement Generation and PayLink References
+
+2026-12-15 · ChatGPT (model not recorded)
+
+**Prompt**
+
+> Context: Member 4 asked several integration questions about the three Mock Billers.
+>
+> The current mocks support payment simulation, but it is not clear whether they generate settlement files.
+>
+> Task:
+> - Inspect the existing Mock Billers and determine whether settlement generation is already implemented.
+> - The project brief specifies a CSV format for NetCo, but does not define a settlement format for the other billers.
+> - Propose a simple common CSV format for ElectroCo, AquaCo, and TopUpNet.
+> - Add settlement generation to the three mock servers.
+> - Ensure each payment can be linked to its corresponding PayLink transaction using a unique paylink_reference.
+> - Include that reference in payment responses, settlement records, and the TopUpNet callback.
+>
+> Constraints:
+> - Keep the changes within Member 3's Biller Integration and Mock Biller responsibilities.
+> - Do not modify Member 4's Docker Compose, CI, or reconciliation implementation.
+> - Do not implement Payment Processing state transitions that belong to Person 2.
+>
+> Output: The necessary code changes, tests, and clear file-level instructions.
+
+**AI response**
+
+AI identified that the three mock servers did not generate settlement files.
+
+It proposed a shared CSV format:
+
+paylink_reference,biller_transaction_id,service_id,amount,currency,status,settled_at
+
+A shared settlement helper and settlement endpoints were added to the mock servers. The payment reference was also added to the relevant response and callback handling.
+
+**Verdict**
+
+Revised: The initial patch instructions needed clarification about which files should be replaced and which files were new. I requested a more complete and organized patch instead of manually copying individual changes.
+
+The final implementation includes shared settlement generation, date filtering, health endpoints, and PayLink reference tracking.
+
+An important limitation was documented: settlement records are currently stored in memory and are lost when the mock server restarts. Docker Compose, container health checks, and CI integration remain Member 4's responsibility.
+
+### 6. Hard Case 6 — Duplicate TopUpNet Callback Idempotency
+
+2026-12-15 · ChatGPT (model not recorded)
+
+**Prompt**
+
+> Context: Hard Case 6 is still incomplete in Person 3's Biller Integration work.
+>
+> Scenario: TopUpNet may send the same asynchronous payment callback more than once.
+>
+> Task: Implement a reliable duplicate-callback protection mechanism.
+>
+> Requirements:
+> - Record callback receipts persistently in the database.
+> - Use a unique PayLink payment reference to identify the callback.
+> - The first valid terminal callback must be processed.
+> - Repeated callbacks must not cause the payment/ledger handler to execute again.
+> - Record duplicate and conflicting duplicate deliveries.
+> - The receipt and payment handler must use the same database transaction so a failed handler can be retried.
+> - Add a mock option to send duplicate callbacks.
+> - Include tests for sequential and concurrent duplicate callbacks.
+>
+> Constraints:
+> - Follow the current SQLAlchemy and Alembic structure.
+> - Do not implement the actual Payment Processing callback endpoint, which belongs to Person 2.
+> - Keep the implementation testable independently.
+>
+> Output: Idempotency helper, database model, migration, mock changes, and tests.
+
+**AI response**
+
+AI added a TopUpNet callback receipt model, a database migration, and process_topupnet_callback_once().
+
+The helper uses a unique paylink_reference and invokes the supplied handler only for the first terminal callback. Duplicate and conflicting callback deliveries are recorded.
+
+A mock option was also added to simulate duplicate callback delivery.
+
+**Verdict**
+
+Improved after CI testing.
+
+The first concurrent implementation used the result of the database insert operation to determine whether a callback was new. The GitHub Actions concurrency test exposed a problem: both concurrent requests could be interpreted as duplicates.
+
+After reviewing the failing test, the insertion check was revised to use INSERT ... ON CONFLICT DO NOTHING RETURNING, which gives a direct indication of whether the first receipt was actually inserted.
+
+The correction was committed separately:
+
+fix(biller-integration): fix concurrent TopUpNet callback idempotency
+
+The focused tests were subsequently successful, and the PR's GitHub Actions checks passed.
+
+One integration dependency remains: Person 2 must call this helper from the actual callback endpoint and perform the Payment state transition, Ledger operation, and event publication in the same transaction.
