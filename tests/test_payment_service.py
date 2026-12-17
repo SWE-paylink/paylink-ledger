@@ -84,8 +84,10 @@ class FakeAdapter:
     def __init__(self, response, inquiry_response=None):
         self.response = response
         self.inquiry_response = inquiry_response or response
+        self.last_payment_data = None
 
     def pay(self, payment_data):
+        self.last_payment_data = payment_data
         return self.response
 
     def inquire(self, service_id, customer_inputs):
@@ -117,16 +119,24 @@ def test_successful_biller_call_charges_hold(session):
     payment, wallet_id = _held_payment(session)
     broker = FakeBroker()
 
-    result = PaymentService(session).process_with_biller(
+    result = PaymentService(session, broker=broker).process_with_biller(
         payment.payment_id,
         FakeAdapter(BillerResponse(BillerStatus.SUCCESS, "paid")),
         {"customer_number": "123"},
-        broker=broker,
     )
 
     assert result.status == PaymentState.COMPLETED.value
     assert LedgerService(session).balance(wallet_id).held == Decimal("0.00")
     assert isinstance(event_from_json(broker.messages[0][1]), PaymentCompleted)
+
+
+def test_biller_receives_bill_amount_without_fee(session):
+    payment, _ = _held_payment(session)
+    adapter = FakeAdapter(BillerResponse(BillerStatus.SUCCESS, "paid"))
+
+    PaymentService(session).process_with_biller(payment.payment_id, adapter, {})
+
+    assert adapter.last_payment_data["amount"] == "100.00"
 
 
 def test_failed_biller_call_releases_hold(session):

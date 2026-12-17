@@ -40,8 +40,9 @@ class PaymentNotFoundError(PaymentError):
 class PaymentService:
     RETRY_DELAYS_MINUTES = (1, 5, 15)
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, broker: Broker | None = None):
         self.session = session
+        self.broker = broker
 
     def get_payment(self, payment_id: uuid.UUID) -> Payment:
         payment = self.session.get(Payment, payment_id)
@@ -182,6 +183,7 @@ class PaymentService:
         broker: Broker | None = None,
     ) -> Payment:
         """Send held payment to a biller and settle or preserve its hold."""
+        broker = broker or self.broker
         payment = self.session.get(Payment, payment_id)
         if payment is None:
             raise PaymentNotFoundError(str(payment_id))
@@ -199,8 +201,9 @@ class PaymentService:
             {
                 "payment_id": str(payment.payment_id),
                 "reference": payment.reference,
-                "amount": str(payment.total_amount),
                 **payment_data,
+                # The biller receives the bill value; the wallet settles bill + fee.
+                "amount": str(payment.bill_amount),
             }
         )
 
