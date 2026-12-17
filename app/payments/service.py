@@ -40,8 +40,9 @@ class PaymentNotFoundError(PaymentError):
 class PaymentService:
     RETRY_DELAYS_MINUTES = (1, 5, 15)
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, broker: Broker | None = None):
         self.session = session
+        self.broker = broker
 
     def get_payment(self, payment_id: uuid.UUID) -> Payment:
         payment = self.session.get(Payment, payment_id)
@@ -78,6 +79,7 @@ class PaymentService:
         service_id: uuid.UUID,
         bill_amount: Decimal,
         fee_amount: Decimal = Decimal("0.00"),
+        customer_inputs: dict | None = None,
     ) -> Payment:
         """Create one payment, or return its original record on a safe retry."""
         existing = self.session.scalar(
@@ -89,6 +91,7 @@ class PaymentService:
                 and existing.service_id == service_id
                 and existing.bill_amount == bill_amount
                 and existing.fee_amount == fee_amount
+                and existing.customer_inputs == (customer_inputs or {})
             )
             if not same_request:
                 raise IdempotencyConflictError(
@@ -105,6 +108,7 @@ class PaymentService:
             fee_amount=fee_amount,
             total_amount=bill_amount + fee_amount,
             status=PaymentState.INITIATED.value,
+            customer_inputs=customer_inputs or {},
         )
         self.session.add(payment)
         self.session.flush()
@@ -182,6 +186,7 @@ class PaymentService:
         broker: Broker | None = None,
     ) -> Payment:
         """Send held payment to a biller and settle or preserve its hold."""
+        broker = broker or self.broker
         payment = self.session.get(Payment, payment_id)
         if payment is None:
             raise PaymentNotFoundError(str(payment_id))
@@ -199,8 +204,9 @@ class PaymentService:
             {
                 "payment_id": str(payment.payment_id),
                 "reference": payment.reference,
-                "amount": str(payment.total_amount),
                 **payment_data,
+                # The biller receives the bill value; the wallet settles bill + fee.
+                "amount": str(payment.bill_amount),
             }
         )
 

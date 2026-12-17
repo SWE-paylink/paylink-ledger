@@ -35,6 +35,15 @@ def test_same_idempotency_key_returns_the_original_payment(session):
     assert session.query(PaymentStatusHistory).count() == 1
 
 
+def test_payment_persists_customer_inputs_for_safe_retry(session):
+    request = _request()
+    request["customer_inputs"] = {"meter_number": "12345"}
+
+    payment = PaymentService(session).create_payment(**request)
+
+    assert payment.customer_inputs == {"meter_number": "12345"}
+
+
 def test_reusing_key_for_different_request_is_rejected(session):
     request = _request()
     PaymentService(session).create_payment(**request)
@@ -84,11 +93,15 @@ class FakeAdapter:
     def __init__(self, response, inquiry_response=None):
         self.response = response
         self.inquiry_response = inquiry_response or response
+        self.last_payment_data = None
+        self.last_inquiry_data = None
 
     def pay(self, payment_data):
+        self.last_payment_data = payment_data
         return self.response
 
     def inquire(self, service_id, customer_inputs):
+        self.last_inquiry_data = customer_inputs
         return self.inquiry_response
 
 
@@ -117,16 +130,24 @@ def test_successful_biller_call_charges_hold(session):
     payment, wallet_id = _held_payment(session)
     broker = FakeBroker()
 
-    result = PaymentService(session).process_with_biller(
+    result = PaymentService(session, broker=broker).process_with_biller(
         payment.payment_id,
         FakeAdapter(BillerResponse(BillerStatus.SUCCESS, "paid")),
         {"customer_number": "123"},
-        broker=broker,
     )
 
     assert result.status == PaymentState.COMPLETED.value
     assert LedgerService(session).balance(wallet_id).held == Decimal("0.00")
     assert isinstance(event_from_json(broker.messages[0][1]), PaymentCompleted)
+
+
+def test_biller_receives_bill_amount_without_fee(session):
+    payment, _ = _held_payment(session)
+    adapter = FakeAdapter(BillerResponse(BillerStatus.SUCCESS, "paid"))
+
+    PaymentService(session).process_with_biller(payment.payment_id, adapter, {})
+
+    assert adapter.last_payment_data["amount"] == "100.00"
 
 
 def test_failed_biller_call_releases_hold(session):
@@ -190,18 +211,23 @@ def test_retry_worker_processes_only_due_unknown_payments(session):
         {},
     )
     payment.next_retry_at = payment.updated_at
+    payment.customer_inputs = {"meter_number": "12345"}
     session.commit()
+    adapter = FakeAdapter(
+        BillerResponse(BillerStatus.PENDING, "still pending"),
+        BillerResponse(BillerStatus.SUCCESS, "confirmed"),
+    )
 
     results = retry_due_unknown_payments(
         session,
-        lambda _: FakeAdapter(
-            BillerResponse(BillerStatus.PENDING, "still pending"),
-            BillerResponse(BillerStatus.SUCCESS, "confirmed"),
-        ),
+        lambda _: adapter,
     )
 
     assert len(results) == 1
     assert results[0].status == PaymentState.COMPLETED.value
+    assert adapter.last_inquiry_data["meter_number"] == "12345"
+    assert adapter.last_inquiry_data["payment_id"] == str(payment.payment_id)
+    assert adapter.last_inquiry_data["reference"] == payment.reference
 
 
 def test_unknown_payment_resolves_to_completed_and_charges_hold(session):
