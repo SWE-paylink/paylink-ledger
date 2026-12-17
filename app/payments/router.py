@@ -37,6 +37,7 @@ def create_payment(body: schemas.PaymentCreateRequest, db: Session = Depends(get
             service_id=body.service_id,
             bill_amount=body.bill_amount,
             fee_amount=body.fee_amount,
+            customer_inputs=body.customer_inputs,
         )
         if payment.status == PaymentState.INITIATED.value:
             service.run_fraud_checks(payment.payment_id)

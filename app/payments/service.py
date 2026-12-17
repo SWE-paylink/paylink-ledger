@@ -79,6 +79,7 @@ class PaymentService:
         service_id: uuid.UUID,
         bill_amount: Decimal,
         fee_amount: Decimal = Decimal("0.00"),
+        customer_inputs: dict | None = None,
     ) -> Payment:
         """Create one payment, or return its original record on a safe retry."""
         existing = self.session.scalar(
@@ -90,6 +91,7 @@ class PaymentService:
                 and existing.service_id == service_id
                 and existing.bill_amount == bill_amount
                 and existing.fee_amount == fee_amount
+                and existing.customer_inputs == (customer_inputs or {})
             )
             if not same_request:
                 raise IdempotencyConflictError(
@@ -106,6 +108,7 @@ class PaymentService:
             fee_amount=fee_amount,
             total_amount=bill_amount + fee_amount,
             status=PaymentState.INITIATED.value,
+            customer_inputs=customer_inputs or {},
         )
         self.session.add(payment)
         self.session.flush()

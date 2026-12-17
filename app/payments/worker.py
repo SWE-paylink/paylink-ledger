@@ -47,7 +47,7 @@ def retry_due_unknown_payments(
         service.resolve_unknown(
             payment.payment_id,
             adapter_for_payment(payment),
-            {},
+            payment.customer_inputs,
             broker=broker,
         )
         for payment in due
