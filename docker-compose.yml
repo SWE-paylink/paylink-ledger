@@ -97,5 +97,24 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  payments-worker:
+    build: .
+    command: ["python", "-m", "app.payments.runner"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/${POSTGRES_DB:-paylink}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink_dev}@rabbitmq:5672/
+      ELECTROCO_URL: http://electroco:5001
+      ELECTROCO_SIGNING_KEY: ${ELECTROCO_SIGNING_KEY:-dev-signing-key}
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      electroco:
+        condition: service_healthy
+    restart: unless-stopped    
 volumes:
   pgdata:
