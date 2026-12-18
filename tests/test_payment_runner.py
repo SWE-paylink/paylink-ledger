@@ -30,5 +30,9 @@ def test_the_signer_is_stable_and_depends_on_the_payload():
     assert len(sign({"a": 1})) == 64
 
 
-def test_the_factory_has_the_electroco_adapter():
-    assert set(runner.build_adapter_factory().adapters) == {"electroco"}
+def test_the_factory_has_all_supported_biller_adapters():
+    assert set(runner.build_adapter_factory().adapters) == {
+        "electroco",
+        "aquaco",
+        "topupnet",
+    }
