@@ -1256,3 +1256,260 @@ fix(biller-integration): fix concurrent TopUpNet callback idempotency
 The focused tests were subsequently successful, and the PR's GitHub Actions checks passed.
 
 One integration dependency remains: Person 2 must call this helper from the actual callback endpoint and perform the Payment state transition, Ledger operation, and event publication in the same transaction.
+
+
+## Member 4 · Phase 2 Notifications, Reconciliation & Integration
+
+The following entries document AI-assisted work by Person 4 in Phase 2 (event bus, notifications, reconciliation, Docker Compose, CI and deployment). Most original prompts were written in Arabic. Where an entry says "reconstructed", the prompt is a summary or English translation of the original request, not a verbatim transcript.
+
+### 1. Notification handler for payment events (Observer)
+
+2026-12-10 · Claude (model not recorded)
+
+**Prompt**
+
+> Original message (Arabic, as quoted by the earlier chat): «نكمل بقى ونعمل دي وباقي الحاجات اللي ناقصة»
+>
+> [ADD: the rest of the message or what it referred to, as a short "reconstructed" summary]
+
+**AI response**
+
+The AI wrote four tests with a fake channel (completed sends SMS and push, failed message contains the reason, unknown sends nothing, SMS down does not stop push), a stub `handle_payment_event`, then the implementation: decode the event, build a message, and send it on each channel through `send_with_retry`, returning a separate result per channel.
+
+**Verdict**
+
+Accepted, with open points: the message text is simple although the brief mentions message templates, and the retry has no delay between attempts although decision #14 says the gap is configurable. Both are left for later. [confirm: first run 4 failed, then 4 passed, and `ruff check .` passes]
+
+### 2. Event publisher with a fake broker (TDD)
+
+2026-12-10 · Claude (model not recorded)
+
+**Prompt**
+
+> Original message (Arabic, as quoted by the earlier chat): «طيب انا كده اخر حاجة وصلت لها...»
+>
+> [ADD: the rest of the message, or a "reconstructed" summary: "asked to continue with the publisher"]
+
+**AI response**
+
+The AI wrote three tests with a fake broker (the event reaches the `payment.events` queue, a broker that is down does not raise and the function returns False, every event type can be published), a stub `publish_event`, then the implementation (convert the event to JSON, send it, log a warning and return False on `ConnectionError`), and a refactor that adds a `Broker` interface with `publish` and `subscribe`.
+
+**Verdict**
+
+Accepted, with open points: if the application stops between saving a payment and publishing its event, the event is lost. I accepted this risk for now and noted it as a question for the reviewer and for the architecture decision record (an outbox table is the alternative; see ADR-002). The real RabbitMQ connection is not part of this step. [confirm: first run 3 failed, then 3 passed, and `ruff check .` passes after the refactor]
+
+### 3. Notification consumer wired to the broker queue (Observer)
+
+2026-12-10 · Claude (model not recorded)
+
+**Prompt**
+
+> Original message (Arabic, as quoted by the earlier chat): «اتدمجوا خلاص»
+>
+> [ADD: reconstructed summary: "asked to continue after the handler and publisher were merged"]
+
+**AI response**
+
+The AI wrote five tests that run the whole path with an in-memory broker and fake SMS and push channels (completed payment, failed payment with its reason, unknown payment sends nothing, SMS provider down does not stop push or the publish, unreadable message does not stop the consumer), a stub `start_notification_consumer`, then the implementation (subscribe to the queue and call the handler, logging and ignoring unreadable messages), and a refactor that names the unreadable-message errors.
+
+**Verdict**
+
+Accepted, with open points: unreadable messages are only logged and dropped; whether to keep them for review is left to the team. The real RabbitMQ connection is a separate step. [confirm: first run 5 failed, then 5 passed, and `ruff check .` passes after the refactor]
+
+### 4. RabbitMQ broker adapter with a fake pika connection (TDD)
+
+2026-12-13 · Claude (model not recorded)
+
+**Prompt**
+
+> [PASTE: your message where you asked to continue with the real RabbitMQ connection, or a "reconstructed" summary]
+
+**AI response**
+
+The AI proposed an adapter that implements the `Broker` interface with `pika`, and wrote seven tests using a fake pika connection (persistent message on a durable queue, unreachable broker raises `ConnectionError`, `publish_event` returns False, reconnect after failure, acknowledge after success, failing callback is rejected without requeue, one message at a time), a stub, the implementation, and a refactor that names the error types and the delivery mode.
+
+**Verdict**
+
+Accepted, with open points: the adapter is not tested against a real RabbitMQ in this step (the integration test came later, entry 7). A message whose handler fails is dropped, and delivery can happen twice; both are recorded in ADR-002. [confirm: first run 7 failed, then 7 passed, `ruff check .` passes after the refactor, and the CI is green on the pull request]
+
+### 5. Notification worker with retrying broker connection (TDD)
+
+2026-12-13 · Claude (model not recorded)
+
+**Prompt**
+
+> Original messages (Arabic, as quoted by the earlier chat): «اه عاوزة» and «يلا نكمل انا فتحت الpr بس ما عملتش ميرج لو المفروض اعمل قولي»
+>
+> [ADD: what the AI had just proposed that "اه عاوزة" answered, as a "reconstructed" summary]
+
+**AI response**
+
+The AI explained that the consumer needs a long-running program to run it, and proposed a worker. It wrote five tests with a fake broker (the worker subscribes to the `payment.events` queue and starts consuming, it retries until the broker is ready, it gives up after the last attempt, the console channels write the message to the log, the channels include SMS and push), a stub, then the implementation (`run_worker` retries on `ConnectionError`, a `main()` that reads `RABBITMQ_URL`, console channels instead of a real SMS provider), and a refactor that names the default retry settings. It also noted that the pull request for the RabbitMQ adapter had to be merged by the teammate first, because the worker depends on it.
+
+**Verdict**
+
+Accepted, with open points: the SMS and push channels only write to the log, because the project has no real SMS provider; this is the mock shown in the demo. The worker was not yet run in docker compose at this step. [confirm: first run 5 failed, then 5 passed, `ruff check .` passes after the refactor, and the CI is green on the pull request]
+
+### 6. Notification worker as a docker compose service
+
+2026-12-13 · Claude (model not recorded)
+
+**Prompt**
+
+> [PASTE: your message where you sent the Dockerfile and the docker-compose.yml, or a "reconstructed" summary]
+
+**AI response**
+
+The AI proposed a separate `Dockerfile.notifications` (no migrations, no port, the worker as the command) and a `notifications` service in the compose file that waits for RabbitMQ and restarts if it stops. It also wrote a small demo script that publishes a `PaymentCompleted` event, with a test using a fake broker, so the whole path could be tried without Payment Processing.
+
+**Verdict**
+
+Accepted, with a correction: I first created `Dockerfile.notifications` inside the `app` folder; the compose file looks for it in the project root, so I moved it. The manual run worked: the worker logged connection errors while RabbitMQ was still starting, retried, connected, and then logged the SMS and push messages for the demo event. [YOU DECIDE: was the wrong folder the AI's instruction or your own slip? Write which one.] [confirm: pytest and `ruff check .` pass, and the CI is green on the pull request]
+
+### 7. CI integration test: payment event to the notification worker
+
+2026-12-14 · Claude (model not recorded)
+
+**Prompt**
+
+> Original message (Arabic, as quoted by the earlier chat): «عملت ميرج نكمل بقى»
+>
+> [ADD: reconstructed summary of what the previous step was]
+
+**AI response**
+
+The AI proposed a step in the CI job that runs the docker compose stack: publish the demo event from the `app` container, then read the worker logs every 2 seconds for up to a minute and pass when the SMS and push lines appear. It explained why the step waits (the worker may connect before RabbitMQ is ready) and why the order of containers does not matter (the queue is durable). It also avoided a pipe into `grep -q`, which can fail under the shell option used in GitHub Actions, and used a variable instead.
+
+**Verdict**
+
+Accepted: the same commands were run locally first and both messages were logged. The step depends on the exact log wording of the console channels. [confirm: the CI step passes on the pull request]
+
+### 8. Notification storage: models, store and migration
+
+2026-12-15 · Claude (model not recorded)
+
+**Prompt**
+
+> [PASTE: your message where you sent database.py, conftest.py and the biller catalog migration, or a "reconstructed" summary]
+
+**AI response**
+
+The AI wrote the `Notification` and `NotificationAttempt` models in the style of the team's code, five tests for a function that stores the result of `send_with_retry` for each channel, the implementation, a refactor that names the statuses, and an Alembic migration. It also noticed that `alembic/env.py` did not import the notification models and asked to add one line, and that the latest migration had to be found with `alembic heads` instead of guessed from file names.
+
+**Verdict**
+
+Fixed, three points. (1) The AI wrote the migration with the text `HEAD_ID_HERE` in two places (the docstring and `down_revision`). I replaced only one, so `alembic heads` failed with `KeyError: 'HEAD_ID_HERE'`; I found the second place and fixed it. (2) The AI's first version of the test file contained an empty test (`test_delivered_on_first_attempt_is_stored`) that only passed; I removed it, leaving five tests. (3) The AI's suggested workaround (set `down_revision` to `None` temporarily) was more complicated than needed, so I did not use it. Verification: `alembic heads` shows one head; `docker compose up --build -d` applied the migration and `\dt` lists both tables. [confirm: tests failed first (5 failed) and then passed (5 passed), `ruff check .` passes, and the CI is green on the pull request]
+
+### 9. Store notification results from the worker
+
+2026-12-15 · Claude (model not recorded)
+
+**Prompt**
+
+> [PASTE: your message where you sent app/deps.py, or a "reconstructed" summary]
+
+**AI response**
+
+The AI explained that `get_db()` in `deps.py` is for the API and that the worker needs its own session (`SessionLocal`). It proposed an optional `on_results` function passed from the worker through the consumer to the handler, a `make_result_saver` function that stores the results and only logs an error if storing fails, five tests, the `DATABASE_URL` and `depends_on: app` additions for the compose service, and a manual check on a real PostgreSQL.
+
+**Verdict**
+
+Accepted. Two problems were mine, not the AI's, and are recorded for honesty: I made commits while still on `main` because I skipped the step that creates the branch, so the push failed (`src refspec ... does not match any`); I created the branch from the current commit and moved the local `main` back to `origin/main`, and no work was lost. The full `pytest` run also showed three collection errors (`No module named 'requests'`) in the biller adapter tests, because the new dependency was not installed after `git pull`; `pip install -r requirements-dev.txt` fixed it and the notification code was not the cause. Verification: `pytest` shows 185 passed and 11 skipped; `ruff check .` passes; after `docker compose up --build -d --wait` and the demo script, the tables hold two delivered rows and two sent attempts. [confirm: the first run of the new tests failed before the code was added, and the CI is green on the pull request]
+
+### 10. Mock billers in docker compose and a CI check of their settlement files
+
+2026-12-16 · Claude (model not recorded)
+
+**Prompt**
+
+> [PASTE: your message where you sent the Dockerfile, settlement.py and docker-compose.yml of the mock billers, or a "reconstructed" summary]
+
+**AI response**
+
+The AI read the mock billers' files and found the ports (5001, 5002, 5003), the start commands and the CSV columns. It wrote three compose services built from one Dockerfile with a different command each, a health check on `/health` using Python (the image has no curl), and a CI step that pays through ElectroCo and checks that the payment appears in the settlement file with the same reference, amount and status. It did not write the compose file before seeing the mock files, because the ports were not known.
+
+**Verdict**
+
+Accepted, with a correction that was my own paste error, not the AI's: after pasting the new services, `docker compose config --quiet` failed with `mapping key "build" already defined` because the first new service name had been merged into the previous service. I fixed the indentation and the service name; the AI had described the likely cause before seeing the file, and the printed lines confirmed it. Verification: `docker compose config --quiet` passes; `docker compose up -d --build --wait` starts all seven services and the three mocks are healthy; a payment and a settlement request on ElectroCo returned the expected CSV row. [confirm: the CI is green on the pull request]
+
+### 11. Settlement reconciliation engine (TDD)
+
+2026-12-16 · Claude (model not recorded)
+
+**Prompt**
+
+> [PASTE: your message where you sent the Payment model of Person 2, or a "reconstructed" summary]
+
+**AI response**
+
+The AI read the Payment model (eight status names, unique `reference`, `bill_amount`, `fee_amount`, `total_amount`) and the mock billers' CSV columns, and wrote twelve tests with a fake payment, a stub, the implementation and a refactor. The engine compares payments with the settlement file by reference, flags the differences (hard case 7: a Failed payment that the biller settled), proposes Completed or Failed for payments without a final result, and never changes or creates a payment. The AI listed what was left out (applying the proposals, a runner, saving the report, NetCo).
+
+**Verdict**
+
+Accepted, with open points: I asked why `SentToBiller` is treated like `Unknown`. The AI explained that this is our own assumption (decision #10: a TopUpNet payment waits for its callback in `SentToBiller`), not a rule of the brief, so it was added to the decisions list and as a question for Payment Processing. Applying the proposals needs the payment state machine and `LedgerService`, so it was not part of this pull request. [confirm: first run 12 failed, then 12 passed, `ruff check .` passes after the refactor, and the CI is green on the pull request]
+
+### 12. Deploy job and rollback workflow on a self-hosted runner
+
+[DATE] · Claude (model not recorded) [ADD: the tool and model of the other chat]
+
+**Prompt**
+
+> [PASTE: your message(s) in the other chat asking for the deploy and rollback steps, or a "reconstructed" summary]
+
+**AI response**
+
+The AI explained what a self-hosted runner is and how to register one on the laptop, and proposed a `deploy` job in `.github/workflows/ci.yml` (`runs-on: self-hosted`, `needs: [build-test, docker]`, only on a push to `main`, running `docker compose up -d --build --wait` and a `curl.exe` health check), a manual `rollback.yml` workflow (`workflow_dispatch` with a commit SHA input that checks out that version, redeploys and runs the same health check), and a `docs/deployment.md` page that documents the rollback and what it does not undo (database migrations, messages already in RabbitMQ).
+
+**Verdict**
+
+[YOU DECIDE: Accepted / Fixed.] One claim in the AI's text was wrong and was found when the steps were reviewed in a second chat: it said the CI and the deploy use the same ports on the laptop, but the `docker` job runs on GitHub's own runner (`ubuntu-latest`), so a port conflict only happens if someone runs `docker compose up` by hand on the runner laptop while a deploy is running. [confirm: you checked this in `ci.yml` and want to record it as a fix] [confirm: the `deploy` job ran on your laptop after the merge and the health check passed]
+
+### 13. Reconciliation: stored reports, API and an event-driven worker
+
+2026-12-18 · Claude Sonnet 5.5
+
+**Prompt**
+
+> Original message (Arabic): «طيب ممكن انت كده بتقولي انه اللي ناقص في تاسك 10 موضوع اللوكال ديبلوي والرول باك، صح؟ ... وبعدين ... قولي ايه اللي ناقص في reconciliation بالظبط ... لو في اكواد تطلعها لي عشان على طول اخلصهم»
+>
+> Context given earlier in the same conversation: the repository was cloned and analysed, and the official brief and the work-distribution PDF were uploaded together with a structured mentor prompt (role, context, constraints, output format). [ADD: say who wrote that mentor prompt: you, or another AI chat]
+
+**AI response**
+
+The AI listed what was missing around the existing comparison engine and wrote it: two tables with an Alembic migration (`reconciliation_reports`, `reconciliation_items`), a client that downloads a biller's settlement file (`ELECTROCO_URL`, `AQUACO_URL`, `TOPUPNET_URL`, defaulting to the compose service names), a service that loads the biller's payments of the file's day, runs the engine, stores the report and, only when `apply=true`, completes or fails the payment through `PaymentService` and `LedgerService`, four endpoints (`/run`, `/request`, `/reports`, `/reports/{id}`), a worker that consumes `reconciliation.requests` from RabbitMQ, a Dockerfile and a compose service, and 17 tests (hard case 7 on the real database, apply and release, running twice does not charge twice, API errors, the worker handler, the client). It ran the new code and the whole suite in a private copy of the repository (lint clean, all tests passing, 12 skipped because they need PostgreSQL) and generated the migration SQL for PostgreSQL offline.
+
+**Verdict**
+
+[YOU DECIDE: Accepted / Fixed / Rejected, and what you changed after running it yourself.] Limits the AI stated itself: it had no Docker, no real RabbitMQ and no real PostgreSQL, so the compose service, the worker on a real queue and the migration on a real database were not run; applying a proposal commits the ledger change and the payment change in two steps (the same pattern as `resolve_unknown`), so a crash between them could leave a hold charged but the payment not completed; there is no nightly scheduler; and the live payment API does not yet reach `Unknown`, so the engine is exercised by tests and seeded data until Payment Processing calls `process_with_biller`. An error the AI made and fixed before delivering: its first version of the worker test failed because the handler closes the session it is given; the test was corrected. [confirm: you ran `pytest`, `docker compose up --build`, and the endpoints in `/docs`, and the results]
+
+### 14. Architecture decision records and quality analysis
+
+2026-12-18 · Claude Sonnet 5.5
+
+**Prompt**
+
+> Original message (Arabic, same message as entry 13): «... اعملي ال ADRs جاهزة ... مدخله لك التقسيمة ومدخله لك البريف ...»
+
+**AI response**
+
+The AI read the brief and the work distribution, found that the brief requires at least three ADRs in `/docs/adr/` (architecture style, how modules communicate, who owns which data), each comparing at least two options, plus a one-page analysis of performance, availability and modifiability, and wrote `ADR-001` (hexagonal modular monolith with two workers; options: layered monolith, hexagonal modular monolith, microservices), `ADR-002` (synchronous calls for money steps and RabbitMQ events for reactions; options: all synchronous, in-process bus, RabbitMQ, Kafka), `ADR-003` (one PostgreSQL with module-owned tables; options: database per module, free shared database, owned tables) and `docs/quality-analysis.md`. It took table names, queues and behaviour from the repository code and migrations.
+
+**Verdict**
+
+[YOU DECIDE: Accepted / Fixed.] Points to check, found while reviewing: the ADRs say the whole team decided, which only the team can confirm; the performance section has a **TO MEASURE** placeholder because no load test has been run; the availability table names `scripts/deploy.sh` and `scripts/rollback.sh`, which were not used (see entry 15), so that row must point to the `deploy` job and `rollback.yml` instead; and ADR-002 and ADR-001 describe the reconciliation worker and `Dockerfile.reconciliation`, so they are only true once entry 13 is merged. [confirm: what you changed]
+
+### 15. Script-based automatic rollback (not used)
+
+2026-12-18 · Claude Sonnet 5.5
+
+**Prompt**
+
+> Original message (Arabic, same message as entry 13): «... قولي ايه الخطوات اللي المفروض اعملها ... الديبلوي والرول باك ...»
+
+**AI response**
+
+The AI proposed `scripts/deploy.sh` and `scripts/rollback.sh`: before each deploy the running images are tagged `:previous`, the stack is started with `docker compose -p paylink up -d --build --wait`, a health check is called, and if it fails the script restores the previous images and restarts without building. It added a `deploy` job that calls the script and a `docs/deployment.md`.
+
+**Verdict**
+
+[YOU DECIDE. Suggested wording if it is what happened:] Rejected, in favour of the simpler `deploy` job and manual `rollback.yml` from entry 12. Reasons: the scripts had only a syntax check and were never run (the AI had no Docker), they depend on `bash` on a Windows runner, they keep only one previous image so two bad deploys in a row cannot be rolled back, and the `rollback.yml` workflow can redeploy any commit by SHA. The automatic rollback on a failed health check was the one thing the simpler version lacks.
