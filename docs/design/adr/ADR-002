@@ -1,0 +1,53 @@
+# ADR-002: How modules communicate - synchronous calls for money, RabbitMQ events for reactions
+
+* Status: Accepted
+* Date: December 2026
+* Deciders: PayLink team (compiled by Person 4, integrator)
+* Related: ADR-001, ADR-003, hard cases 2, 5, 6, 7
+
+## Context
+
+* The steps that move money (hold, charge, release) must succeed or fail together with the
+  payment state, and the caller needs the answer at once.
+* Customer notifications and nightly reconciliation are reactions. They must not slow down
+  or break a payment: when the SMS provider is down the payment still completes (hard case 5).
+* The brief requires at least one asynchronous flow through a broker, and Notifications and
+  Reconciliation evolved to an event-driven style, running in Docker Compose.
+
+## Options considered
+
+| Option | Advantages | Disadvantages |
+|---|---|---|
+| A. Everything synchronous (direct calls, including notifications) | Simple; easy to debug | An SMS outage or slow settlement download would stall payments; tight coupling |
+| B. In-process event bus only | Decouples code; no new infrastructure | Events are lost on a crash; workers cannot run as separate processes, so there is no independent failure or deployment |
+| C. Message broker, RabbitMQ (chosen) | Durable queues, acknowledgements, retries, separate worker containers; small and well known | One more component to run; at-least-once delivery means handlers must tolerate duplicates |
+| D. Kafka | Replay, partitioned logs, very high throughput | Heavy to operate; replay and partitioning are not needed at this volume |
+
+## Decision
+
+* **Synchronous, in-process, inside one transaction boundary:** Payments -> Ledger
+  (`hold`, `charge`, `release`), Payments -> Catalog (amount rules), Payments -> Fees (limits).
+* **Asynchronous over RabbitMQ:** everything that only reacts.
+  * Queue `payment.events`: `PaymentCompleted`, `PaymentFailed`, `PaymentUnknown` as JSON
+    (`app/events/payment_events.py`). The notification worker consumes it.
+  * Queue `reconciliation.requests`: `{"biller_id", "date", "apply"}`. The reconciliation
+    worker downloads the biller's settlement file and stores a report. The API
+    (`POST /api/reconciliation/request`) or a scheduler publishes the request;
+    `POST /api/reconciliation/run` does the same synchronously for support.
+* The broker is hidden behind a small interface (`Broker.publish/subscribe`), so tests use a
+  fake and RabbitMQ is replaceable.
+
+## Consequences
+
+* (+) The payment state is committed before an event is published, so a notification problem
+  never changes a payment outcome.
+* (+) Notification retries (1 attempt + 3 retries, then marked undelivered) and the
+  reconciliation run are isolated in their own containers, with `restart: unless-stopped`.
+* (+) Reconciliation applies its results through `PaymentService` and `LedgerService`, so the
+  payment rules are not copied.
+* (-) Delivery is at-least-once. A handler that fails is logged and its message is not
+  requeued (to avoid an endless loop), so that message is lost.
+* (-) There is no outbox: if the broker is down at publish time the event is only logged.
+  Follow-ups: an outbox table and a dead-letter queue.
+* (-) RabbitMQ is one more service that must be healthy; Compose waits for it before
+  starting the API and the workers.

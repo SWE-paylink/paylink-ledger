@@ -1,0 +1,48 @@
+# ADR-001: Architecture style - hexagonal modular monolith with two separate workers
+
+* Status: Accepted
+* Date: December 2026
+* Deciders: PayLink team (compiled by Person 4, integrator)
+* Related: `docs/architecture-hexagonal-modular-monolith.puml`, ADR-002, ADR-003
+
+## Context
+
+* Money must be correct. One payment touches the wallet, ledger, hold, payment state and
+  audit log. The targets are zero double charges and zero negative balances.
+* Four people build in about three weeks, each owning different modules, so modules must be
+  developable in parallel.
+* A new biller (or the ElectroCo v2 change) must only touch the Biller Integration module.
+* The brief asks for a layered or hexagonal modular monolith first, then evolving
+  Notifications and Reconciliation to an event-driven or service-based style.
+
+## Options considered
+
+| Option | Advantages | Disadvantages |
+|---|---|---|
+| A. Layered monolith (controllers, services, repositories, everything shared) | Simplest to build and run | Layers do not stop modules reaching into each other; biller details leak into payment code; hard to split later |
+| B. Hexagonal modular monolith (module packages, a service class as each module's public port, adapters for FastAPI, billers, broker, database) | One database transaction for money-critical steps; clear module ownership; billers hidden behind an adapter port; cheap to run | Boundaries are kept by convention (Python does not enforce them); the core scales as one unit |
+| C. Microservices, one per module | Independent deploy and scaling; strong fault isolation | Hold + charge + audit would span services (sagas or two-phase commit); many more failure modes; far too much operational work for 4 people in 3 weeks |
+
+## Decision
+
+Option B for the core (accounts, catalog, ledger, audit, payments, fraud, fees, biller
+integration), built as one FastAPI application. Notifications and Reconciliation run as
+**separate worker processes** built from the same code base (`Dockerfile.notifications`,
+`Dockerfile.reconciliation`), because they are reactions to events, not part of the
+money-critical path.
+
+## Consequences
+
+* (+) Hold, charge and audit entries share one database transaction and row locks, which is
+  what the concurrency tests (hard case 4) rely on.
+* (+) Adding a biller means a new adapter, a factory entry and configuration; no other
+  module changes (hard case 8, ElectroCo v2).
+* (+) A crashed or slow worker never blocks payments (hard case 5).
+* (-) Module boundaries are not enforced by tooling. Follow-up: an import-linter rule.
+* (-) The API scales by running more replicas of one image against one PostgreSQL.
+* (-) Workers share the code base and the database credentials with the API (see ADR-003).
+
+## Where it lives
+
+`app/` (one package per module), `Dockerfile`, `Dockerfile.notifications`,
+`Dockerfile.reconciliation`, `docker-compose.yml`.
