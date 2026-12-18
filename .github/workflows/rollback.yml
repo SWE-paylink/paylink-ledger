@@ -1,0 +1,20 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit SHA or tag of the last good version to redeploy"
+        required: true
+
+jobs:
+  rollback:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Redeploy the chosen version
+        run: docker compose up -d --build --wait
+      - name: Health check
+        run: curl.exe --fail http://localhost:8000/health

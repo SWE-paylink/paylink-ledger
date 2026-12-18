@@ -127,3 +127,13 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down -v
+  deploy:
+    runs-on: self-hosted
+    needs: [build-test, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy the stack
+        run: docker compose up -d --build --wait
+      - name: Health check
+        run: curl.exe --fail http://localhost:8000/health    
