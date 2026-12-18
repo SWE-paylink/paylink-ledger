@@ -59,6 +59,29 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  reconciliation:
+    build:
+      context: .
+      dockerfile: Dockerfile.reconciliation
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink_dev}@rabbitmq:5672/
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/${POSTGRES_DB:-paylink}
+      ELECTROCO_URL: http://electroco:5001
+      AQUACO_URL: http://aquaco:5002
+      TOPUPNET_URL: http://topupnet:5003
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      electroco:
+        condition: service_healthy
+      aquaco:
+        condition: service_healthy
+      topupnet:
+        condition: service_healthy
+    restart: unless-stopped
+
   electroco:
     build:
       context: .
@@ -90,6 +113,8 @@ services:
       context: .
       dockerfile: mock_billers/Dockerfile
     command: ["python", "-m", "mock_billers.topupnet_mock"]
+    environment:
+      MOCK_ALLOWED_CALLBACK_HOSTS: app
     ports:
       - "5003:5003"
     healthcheck:
@@ -106,6 +131,9 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink_dev}@rabbitmq:5672/
       ELECTROCO_URL: http://electroco:5001
       ELECTROCO_SIGNING_KEY: ${ELECTROCO_SIGNING_KEY:-dev-signing-key}
+      AQUACO_URL: http://aquaco:5002
+      TOPUPNET_URL: http://topupnet:5003
+      PAYLINK_TOPUPNET_CALLBACK_URL: http://app:8000/api/payments/topupnet/callback
     depends_on:
       db:
         condition: service_healthy
@@ -114,6 +142,10 @@ services:
       app:
         condition: service_healthy
       electroco:
+        condition: service_healthy
+      aquaco:
+        condition: service_healthy
+      topupnet:
         condition: service_healthy
     restart: unless-stopped    
 volumes:

@@ -239,11 +239,23 @@ class LedgerService:
         """Give the held money back to AVAILABLE (US-18). Repeating it is a harmless no-op."""
         return self._settle(hold_id, actor_id, HOLD_RELEASED, reason)
 
+    def release_in_transaction(
+        self, hold_id: uuid.UUID, actor_id: str, reason: str = "Payment failed"
+    ) -> Hold:
+        return self._settle(hold_id, actor_id, HOLD_RELEASED, reason, commit=False)
+
     def charge(self, hold_id: uuid.UUID, actor_id: str, reason: str = "Payment completed") -> Hold:
         """Consume the held money: the payment succeeded (US-18). Repeating it is a no-op."""
         return self._settle(hold_id, actor_id, HOLD_CHARGED, reason)
 
-    def _settle(self, hold_id: uuid.UUID, actor_id: str, target: str, reason: str) -> Hold:
+    def charge_in_transaction(
+        self, hold_id: uuid.UUID, actor_id: str, reason: str = "Payment completed"
+    ) -> Hold:
+        return self._settle(hold_id, actor_id, HOLD_CHARGED, reason, commit=False)
+
+    def _settle(
+        self, hold_id: uuid.UUID, actor_id: str, target: str, reason: str, commit: bool = True
+    ) -> Hold:
         try:
             hold = self._lock_hold(Hold.hold_id == hold_id, str(hold_id))
             if hold.status == target:
@@ -262,7 +274,8 @@ class LedgerService:
                 self._post(hold.wallet_id, HELD, CHARGE, -hold.amount, note, actor_id, payment_id=payment_id)
             hold.status = target
             hold.released_at = _now()
-            self.session.commit()
+            if commit:
+                self.session.commit()
             return hold
         except Exception:
             self.session.rollback()

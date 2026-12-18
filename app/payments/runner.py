@@ -6,6 +6,8 @@ import os
 import time
 
 from app.biller_integration.adapters.electroco_adapter import ElectroCoAdapter
+from app.biller_integration.adapters.aquaco_adapter import AquaCoAdapter
+from app.biller_integration.adapters.topupnet_adapter import TopUpNetAdapter
 from app.biller_integration.factory.adapter_factory import AdapterFactory
 from app.payments.processor import (
     adapter_for_payment_factory,
@@ -29,9 +31,17 @@ def hmac_signer(secret):
 
 
 def build_adapter_factory():
-    url = os.getenv("ELECTROCO_URL", "http://electroco:5001")
-    key = os.getenv("ELECTROCO_SIGNING_KEY", "dev-signing-key")
-    return AdapterFactory({"ElectroCo": ElectroCoAdapter(url, hmac_signer(key))})
+    electroco_url = os.getenv("ELECTROCO_URL", "http://electroco:5001")
+    electroco_key = os.getenv("ELECTROCO_SIGNING_KEY", "dev-signing-key")
+    return AdapterFactory(
+        {
+            "ElectroCo": ElectroCoAdapter(electroco_url, hmac_signer(electroco_key)),
+            "AquaCo": AquaCoAdapter(os.getenv("AQUACO_URL", "http://aquaco:5002")),
+            "TopUpNet": TopUpNetAdapter(
+                os.getenv("TOPUPNET_URL", "http://topupnet:5003")
+            ),
+        }
+    )
 
 
 def run_once(session_factory, adapter_factory, broker_factory):

@@ -1,4 +1,5 @@
 import logging
+import os
 
 from sqlalchemy import select
 
@@ -24,11 +25,16 @@ def adapter_for_payment_factory(session, adapter_factory):
 
 def payment_data_for(payment):
     """What the biller needs. It gets the bill amount; the fee stays with PayLink."""
-    return {
+    data = {
         "paylink_reference": payment.reference,
         "service_id": str(payment.service_id),
         "amount": str(payment.bill_amount),
     }
+    data["callback_url"] = os.getenv(
+        "PAYLINK_TOPUPNET_CALLBACK_URL",
+        "http://app:8000/api/payments/topupnet/callback",
+    )
+    return data
 
 
 def process_funds_held_payments(session, adapter_factory, broker=None):

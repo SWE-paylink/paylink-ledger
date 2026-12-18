@@ -70,3 +70,12 @@ def test_each_channel_has_its_own_status(session):
 def test_nothing_is_stored_when_there_are_no_results(session):
     save_notification_results(session, "p3", "text", {})
     assert notifications(session) == []
+
+
+def test_duplicate_event_channel_is_stored_only_once(session):
+    results = {"sms": SendResult("delivered", 1)}
+    save_notification_results(session, "p4", "completed", results)
+    save_notification_results(session, "p4", "completed", results)
+
+    assert len(notifications(session)) == 1
+    assert len(attempts(session, notifications(session)[0])) == 1

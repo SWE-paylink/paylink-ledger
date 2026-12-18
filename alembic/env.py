@@ -13,6 +13,7 @@ from app.fees import models as fees_models  # noqa: F401
 from app.ledger import models as ledger_models  # noqa: F401
 from app.notifications import models as notification_models  # noqa: F401
 from app.payments import models as payment_models  # noqa: F401
+from app.reconciliation import models as reconciliation_models  # noqa: F401
 
 config = context.config
 
