@@ -6,6 +6,7 @@ from app.notifications.consumer import start_notification_consumer
 from app.notifications.store import save_notification_results
 DEFAULT_ATTEMPTS = 10
 DEFAULT_DELAY_SECONDS = 3
+NOTIFICATION_FAILURE_QUEUE = "notification.failures"
 logger = logging.getLogger(__name__)
 
 
@@ -28,11 +29,17 @@ def run_worker(
     delay=DEFAULT_DELAY_SECONDS,
     sleep=time.sleep,
     on_results=None,
+    dead_letter_queue=None,
 ):
     for attempt in range(1, attempts + 1):
         try:
             broker = broker_factory()
-            start_notification_consumer(broker, channels, on_results=on_results)
+            start_notification_consumer(
+                broker,
+                channels,
+                on_results=on_results,
+                dead_letter_queue=dead_letter_queue,
+            )
             broker.run_forever()
             return
         except ConnectionError as error:
@@ -70,6 +77,7 @@ def main():
         lambda: RabbitMQBroker(url),
         build_channels(),
         on_results=make_result_saver(SessionLocal),
+        dead_letter_queue=NOTIFICATION_FAILURE_QUEUE,
     )
 
 if __name__ == "__main__":

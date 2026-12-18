@@ -1,38 +1,42 @@
-# Quality analysis: performance, availability, modifiability
+# Quality analysis
 
-Applies to the architecture in ADR-001 to ADR-003. Numbers marked **TO MEASURE** must be
-filled in from a real run before submission.
+This document describes the implementation that is currently present in the repository.
 
-## Performance (target: 100 payments/s for 1 minute against the mock billers)
+## Performance
 
-* Money steps lock only the paying wallet's row (`SELECT ... FOR UPDATE`), so payments from
-  different wallets run in parallel and two payments from one wallet queue up (this is what
-  keeps hard case 4 correct).
-* A balance is a sum over `ledger_entries` using the index `ix_ledger_wallet_created`
-  (wallet, time). Cost grows with the number of entries of that wallet; a cached balance
-  snapshot would remove this if needed (not built).
-* SMS/push and reconciliation are off the payment path (RabbitMQ), so they add no latency.
-* The biller call is the slowest step (ElectroCo < 1 s, AquaCo 2-4 s, 10 s timeout).
-* **TO MEASURE:** sustained payments/s and p95 latency from a load run of
-  `POST /api/payments`; record the tool, the date and the result here.
+The project target is 100 payments per second for one minute. This has not been measured
+yet. A real load run must record the tool, date, throughput, and p95 latency before the
+target can be claimed.
 
-## Availability
+Payment holds lock the paying wallet row, so concurrent payments from different wallets can
+run in parallel while payments from one wallet are serialized. Notification delivery and
+reconciliation run outside the money-critical request path.
 
-| Failure | What happens | Evidence |
+## Availability and failure handling
+
+| Failure | Implemented behavior | Remaining limitation |
 |---|---|---|
-| One biller is down or slow | Only that biller's payments time out (10 s), become Unknown and keep their money held; other billers keep working | one adapter per biller; hard case 2 |
-| SMS provider down | The payment still completes; the message is retried 3 times and marked undelivered | hard case 5 tests |
-| Notification or reconciliation worker down | Events wait in durable RabbitMQ queues; workers restart automatically (`restart: unless-stopped`) | `docker-compose.yml` |
-| Bad deploy | Health check fails, previous images are restored | `scripts/deploy.sh`, `scripts/rollback.sh`, `docs/deployment.md` |
-| PostgreSQL, RabbitMQ or the single API instance down | Service stops (single points of failure). Accepted for this project; production would add replicas and managed services | ADR-001, ADR-003 |
+| Biller timeout | Payment becomes `Unknown` and keeps its hold | Reconciliation is needed for final resolution |
+| SMS/push failure | Channels retry independently and persist their results | Retry attempts have no backoff |
+| Notification handler exception | RabbitMQ can route the message to `notification.failures` | The failure queue needs operational monitoring |
+| Duplicate notification delivery | Unique payment/channel/message key prevents duplicate rows | A concurrent insert race should be exercised on PostgreSQL |
+| RabbitMQ unavailable while publishing | The payment remains committed | Without an outbox, the event must be recovered by another process |
+| Settlement mismatch | A persisted reconciliation report and item list is created | Support still needs to review amount mismatches and duplicate file rows |
+
+PostgreSQL, RabbitMQ, and the API are still single-instance services in Compose. This is
+appropriate for the coursework deployment but is not high availability.
 
 ## Modifiability
 
-| Change | What has to change |
-|---|---|
-| New biller | A new adapter, one factory entry and configuration (hard case 8); no other module |
-| ElectroCo API v2 | Only the ElectroCo adapter files (`docs/design/electroco-v2-change-report.md`) |
-| New biller settlement file | Set `<BILLER>_URL`; the reconciliation module is unchanged |
-| New notification channel | Add one channel function to the notification worker's channel list |
-| New fee rule or limit | Admin API / configuration tables; no redeploy (FR-24) |
-| Move Reconciliation to its own service | Already a separate process; only the database access would need an API |
+- A new biller needs an adapter, a factory registration, and worker URL configuration.
+- A new notification channel is added to the worker channel map.
+- Settlement files use the common reconciliation engine and persistence service.
+- Fee and payment-limit changes remain database-backed and do not require a code deploy.
+
+## Evidence still required
+
+- A green GitHub Actions run on the latest commit.
+- A real Docker Compose payment through ElectroCo, AquaCo, and TopUpNet.
+- A reconciliation request, persisted report, and applied settlement result.
+- A measured performance run.
+- A successful deployment and rollback run on the self-hosted runner.

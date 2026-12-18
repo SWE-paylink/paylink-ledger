@@ -22,8 +22,8 @@ class FakeChannel:
         self.nacked = []
         self.prefetch = None
 
-    def queue_declare(self, queue, durable=False):
-        self.declared.append((queue, durable))
+    def queue_declare(self, queue, durable=False, arguments=None):
+        self.declared.append((queue, durable, arguments))
 
     def basic_publish(self, exchange, routing_key, body, properties=None):
         self.published.append((exchange, routing_key, body, properties))
@@ -67,7 +67,7 @@ def unreachable():
 def test_publish_sends_a_persistent_message_to_a_durable_queue():
     broker, channel = broker_with_fake_connection()
     broker.publish("payment.events", '{"a": 1}')
-    assert ("payment.events", True) in channel.declared
+    assert any(row[:2] == ("payment.events", True) for row in channel.declared)
     _, routing_key, body, properties = channel.published[0]
     assert routing_key == "payment.events"
     assert body == b'{"a": 1}'
@@ -128,3 +128,19 @@ def test_subscribe_takes_one_message_at_a_time():
     broker, channel = broker_with_fake_connection()
     broker.subscribe(PAYMENT_EVENTS_QUEUE, lambda body: None)
     assert channel.prefetch == 1
+
+
+def test_subscribe_can_configure_a_dead_letter_queue():
+    broker, _ = broker_with_fake_connection()
+
+    class DeadLetterChannel(FakeChannel):
+        def queue_declare(self, queue, durable=False, arguments=None):
+            self.declared.append((queue, durable, arguments))
+
+    broker._connection = types.SimpleNamespace(is_closed=False)
+    broker._channel = DeadLetterChannel()
+    broker.subscribe(PAYMENT_EVENTS_QUEUE, lambda body: None, dead_letter_queue="payment.failures")
+
+    assert broker._channel.declared[0] == ("payment.failures", True, None)
+    assert broker._channel.declared[1][0:2] == (PAYMENT_EVENTS_QUEUE, True)
+    assert broker._channel.declared[1][2]["x-dead-letter-routing-key"] == "payment.failures"

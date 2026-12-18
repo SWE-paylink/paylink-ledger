@@ -30,3 +30,8 @@ class PaymentResponse(BaseModel):
     failure_reason: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class TopUpNetCallbackResponse(BaseModel):
+    processed: bool
+    payment: PaymentResponse

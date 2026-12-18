@@ -6,11 +6,16 @@ UNREADABLE_EVENT_ERRORS = (ValueError, KeyError)  # bad JSON, unknown type, miss
 logger = logging.getLogger(__name__)
 
 
-def start_notification_consumer(broker, channels, queue=PAYMENT_EVENTS_QUEUE, on_results=None):
+def start_notification_consumer(
+    broker, channels, queue=PAYMENT_EVENTS_QUEUE, on_results=None, dead_letter_queue=None
+):
     def on_message(body):
         try:
             handle_payment_event(body, channels, on_results)
         except UNREADABLE_EVENT_ERRORS:
             logger.warning("Ignoring an unreadable payment event")
 
-    broker.subscribe(queue, on_message)
+    if dead_letter_queue is None:
+        broker.subscribe(queue, on_message)
+    else:
+        broker.subscribe(queue, on_message, dead_letter_queue=dead_letter_queue)

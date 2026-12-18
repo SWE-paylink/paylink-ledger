@@ -29,6 +29,9 @@ class Notification(Base):
             "status IN ('delivered', 'undelivered')", name="ck_notifications_status"
         ),
         CheckConstraint("retry_count >= 0", name="ck_notifications_retry_count"),
+        UniqueConstraint(
+            "payment_id", "channel", "message", name="uq_notifications_event_channel"
+        ),
     )
 
     notification_id: Mapped[uuid.UUID] = mapped_column(

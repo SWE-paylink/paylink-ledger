@@ -6,4 +6,9 @@ class Broker(Protocol):
 
     def publish(self, queue: str, body: str) -> None: ...
 
-    def subscribe(self, queue: str, callback: Callable[[str], None]) -> None: ...
+    def subscribe(
+        self,
+        queue: str,
+        callback: Callable[[str], None],
+        dead_letter_queue: str | None = None,
+    ) -> None: ...

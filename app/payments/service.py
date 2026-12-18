@@ -128,6 +128,15 @@ class PaymentService:
         self, payment_id: uuid.UUID, target: PaymentState, reason: str | None = None
     ) -> Payment:
         """Move a payment through the allowed lifecycle and record the change."""
+        payment = self.transition_payment_in_transaction(payment_id, target, reason)
+        self.session.commit()
+        self.session.refresh(payment)
+        return payment
+
+    def transition_payment_in_transaction(
+        self, payment_id: uuid.UUID, target: PaymentState, reason: str | None = None
+    ) -> Payment:
+        """Move a payment while leaving the transaction open for a larger workflow."""
         payment = self.session.get(Payment, payment_id)
         if payment is None:
             raise PaymentNotFoundError(str(payment_id))
@@ -154,8 +163,6 @@ class PaymentService:
                 reason=reason,
             )
         )
-        self.session.commit()
-        self.session.refresh(payment)
         return payment
 
     def hold_payment(self, payment_id: uuid.UUID, actor_id: str = "payments") -> Hold:
