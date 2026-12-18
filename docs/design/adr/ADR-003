@@ -1,0 +1,59 @@
+# ADR-003: Who owns which data - one PostgreSQL, module-owned tables
+
+* Status: Accepted
+* Date: December 2026
+* Deciders: PayLink team (compiled by Person 4, integrator)
+* Related: ADR-001, ADR-002
+
+## Context
+
+* Balances must be computed from ledger entries and never overwritten; ledger and audit
+  records must never change afterwards.
+* Hold + ledger entry + audit record must commit together.
+* Workers (notifications, reconciliation) need to store their own results.
+
+## Options considered
+
+| Option | Advantages | Disadvantages |
+|---|---|---|
+| A. Database per module/service | Strong isolation; independent schema changes | No single transaction across hold, ledger and audit; data must be duplicated or fetched over the network; much more to run |
+| B. One shared database, any module may read and write any table | Fastest to write | No owner for any rule; a bug in one module can corrupt money tables |
+| C. One PostgreSQL, one migration history, every table has one owning module (chosen) | One transaction for money steps; one backup; clear responsibility | Shared credentials; ownership is a convention, not a database permission |
+
+## Decision
+
+Option C. Rules:
+
+1. Only the owning module writes its tables.
+2. Another module changes them only by calling the owner's service (for example
+   Reconciliation completes a payment through `PaymentService.transition_payment` and
+   `LedgerService.charge/release`).
+3. Reading another module's tables is allowed for queries only, and is limited to what is
+   listed in the table below.
+4. Balances are never stored; they are the sum of `ledger_entries`. `ledger_entries` and
+   `audit_logs` are append-only, enforced by database triggers.
+5. One Alembic history (`alembic/versions/`); the API container runs `alembic upgrade head`
+   at start, workers start after the API is healthy and never migrate.
+
+| Module | Tables it owns | Reads from others |
+|---|---|---|
+| Accounts / Wallet | `customers`, `accounts`, `wallets`, `agents` | - |
+| Ledger | `ledger_entries`, `holds`, `top_ups`, `refund_requests` | `wallets` |
+| Audit | `audit_logs` | `ledger_entries` (coverage report) |
+| Biller Catalog | `billers`, `biller_services`, `service_input_fields` | - |
+| Payments / Fraud | `payments`, `payment_status_history` | `holds`, `wallets` |
+| Fees & Commissions | `fee_rules`, `promotions`, `payment_limit_policies`, `commissions` | - |
+| Biller Integration | `topupnet_callback_receipts` | - |
+| Notifications | `notifications`, `notification_attempts` | - (works only from event data) |
+| Reconciliation | `reconciliation_reports`, `reconciliation_items` | `payments`, `billers`, `biller_services`, `holds` |
+
+## Consequences
+
+* (+) Money-critical steps are atomic, and the concurrency tests can use real row locks.
+* (+) Each table has one place to look for its rules.
+* (-) Ownership is not enforced by database permissions; the workers use the same
+  credentials as the API.
+* (-) Some references to a payment (`holds.payment_id`, `ledger_entries.payment_id`,
+  `notifications.payment_id`, `commissions.payment_id`) are not foreign keys today;
+  integrity is kept by the services. Follow-up: add the foreign keys.
+* (-) PostgreSQL is a single point of failure and a shared scaling limit.
