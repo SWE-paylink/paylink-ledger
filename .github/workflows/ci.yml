@@ -72,7 +72,35 @@ jobs:
           curl --fail -s -X POST http://localhost:5001/pay \
             -H "Content-Type: application/json" \
             -d "{\"paylink_reference\":\"$REF\",\"amount\":\"352.50\",\"service_id\":\"electricity\"}"
-          curl --fail -s "http://localhost:5001/settlement?date=$(date -u +%F)" | grep -F "$REF" | grep -F "352.50,EGP,SETTLED"    
+          curl --fail -s "http://localhost:5001/settlement?date=$(date -u +%F)" | grep -F "$REF" | grep -F "352.50,EGP,SETTLED" 
+      - name: A payment is processed through the mock biller and completed
+        run: |
+          REF="CI-PAY-$(date +%s)"
+          WALLET=$(curl --fail -s -X POST http://localhost:8000/api/accounts/register \
+            -H "Content-Type: application/json" \
+            -d '{"name":"Payment CI","phone_number":"+201000000003"}' | jq -r .wallet_id)
+          curl --fail -s -X POST http://localhost:8000/api/wallets/$WALLET/top-up \
+            -H "Content-Type: application/json" \
+            -d '{"amount":"500.00","method":"CARD","card_token":"tok_visa"}'
+          BILLER=$(curl --fail -s http://localhost:8000/api/billers | jq -r '.[] | select(.name=="ElectroCo") | .biller_id')
+          SERVICE=$(curl --fail -s http://localhost:8000/api/billers/$BILLER/services | jq -r '.[0].service_id')
+          curl --fail -s -X POST http://localhost:8000/api/payments \
+            -H "Content-Type: application/json" \
+            -d "{\"reference\":\"$REF\",\"idempotency_key\":\"$REF\",\"wallet_id\":\"$WALLET\",\"service_id\":\"$SERVICE\",\"bill_amount\":\"350.00\",\"fee_amount\":\"2.50\"}"
+          for i in $(seq 1 30); do
+            STATUS=$(curl --fail -s http://localhost:8000/api/payments/reference/$REF | jq -r .status)
+            if [ "$STATUS" = "Completed" ]; then break; fi
+            sleep 2
+          done
+          test "$STATUS" = "Completed" || { echo "Payment ended as $STATUS"; docker compose logs payments-worker; exit 1; }
+          curl --fail -s "http://localhost:5001/settlement?date=$(date -u +%F)" | grep -F "$REF" | grep -F "350.00,EGP,SETTLED"
+          PAYMENT_ID=$(curl --fail -s http://localhost:8000/api/payments/reference/$REF | jq -r .payment_id)
+          for i in $(seq 1 30); do
+            COUNT=$(docker compose exec -T db psql -U paylink -d paylink -tAc "select count(*) from notifications where payment_id = '$PAYMENT_ID'")
+            if [ "$COUNT" = "2" ]; then break; fi
+            sleep 2
+          done
+          test "$COUNT" = "2" || { echo "Expected 2 notifications, found $COUNT"; docker compose logs notifications; exit 1; }  
       - name: Smoke test accounts API on PostgreSQL
         run: |
           curl --fail -X POST http://localhost:8000/api/accounts/register \
